@@ -23,6 +23,7 @@ use work.daq_pkg.all;
 --                                      - disarming HiRes without completed capture no longer raises HiRes_srq
 --                                      - post-trigger counter counts 250ns samples instead of sysclks (914 samples)
 --                                      PM/HiRes descriptor append no longer discards samples of a not full PM FIFO
+--                                      zeitbasis_daq: 250ns sample enable exact on average (was 248ns)
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -786,7 +787,7 @@ end generate DAQ_Descr;
 
 -- After entering HiRes Mode, continous sampling is done with 4MHz (250ns) sample rate
 -- When Channel Trigger Condition is fired , another 914 words are sampled to fill the Fifo
--- So we get a 228µs post-trigger and a 25 µs pre-trigger history.
+-- So we get a 228.5µs post-trigger and up to 27 µs pre-trigger history (250ns mean sample period, see zeitbasis_daq).
 -- HiRes Capture stops by itself at sample position 914 after trigger event and then it releases an interrupt.
 -- Only the first trigger after arming (rising edge of Ena_HiRes) is accepted; triggers while HiRes is
 -- disabled or after the capture completed are ignored.

@@ -39,8 +39,10 @@ architecture arch_zeitbasis_daq of zeitbasis_daq is
 
   CONSTANT	c_Ena_every_1us_cnt		  : INTEGER	:= 1000 	    * 1000 / CLK_in_ps;    --for real
 
-  CONSTANT	c_Ena_every_250ns_cnt	  : INTEGER	:= 250        * 1000 / CLK_in_ps;    --for real
---CONSTANT	c_Ena_every_250ns_cnt	  : INTEGER	:= 40         * 1000 / CLK_in_ps;     --for simulation
+  -- 250ns is no integer multiple of the clock period (31.25 clocks @ 125MHz). An integer divider would give
+  -- 31 clocks = 248ns. Instead a phase accumulator (in ps) is used: the period alternates between
+  -- floor/ceil (31/32 clocks @ 125MHz), the mean period is exactly 250ns, max. deviation is 1 clock.
+  CONSTANT	c_Ena_every_250ns_ps	  : INTEGER	:= 250        * 1000;
   CONSTANT	c_Ena_every_10us_cnt  	: INTEGER	:= 10_000     * 1000 / CLK_in_ps;    --for real
   CONSTANT	c_Ena_every_100us_cnt	  : INTEGER	:= 100_000    * 1000 / CLK_in_ps;    --for real
   CONSTANT	c_Ena_every_1ms_cnt	    : INTEGER	:= 1_000_000  * 1000 / CLK_in_ps;    --for real
@@ -50,6 +52,7 @@ architecture arch_zeitbasis_daq of zeitbasis_daq is
 
 	SIGNAL	s_every_1us		: STD_LOGIC;
   SIGNAL	s_every_250ns	: STD_LOGIC;
+  SIGNAL	s_250ns_phase	: INTEGER range 0 to c_Ena_every_250ns_ps - 1;
   SIGNAL	s_every_10us	: STD_LOGIC;
 	SIGNAL	s_every_100us	: STD_LOGIC;
  	SIGNAL	s_every_1ms	  : STD_LOGIC;
@@ -84,13 +87,21 @@ BEGIN
                 div_o => s_every_1us
               );
 
-sel_every_250ns: div_n
-  generic map (n => c_Ena_every_250ns_cnt, diag_on => diag_on)
-    port map  ( res => res,
-                clk => clk,
-                ena => '1',
-                div_o => s_every_250ns
-              );
+sel_every_250ns: process (clk, res)
+  begin
+    if res = '1' then
+      s_250ns_phase <= 0;
+      s_every_250ns <= '0';
+    elsif rising_edge(clk) then
+      if s_250ns_phase + CLK_in_ps >= c_Ena_every_250ns_ps then
+        s_250ns_phase <= s_250ns_phase + CLK_in_ps - c_Ena_every_250ns_ps;
+        s_every_250ns <= '1';
+      else
+        s_250ns_phase <= s_250ns_phase + CLK_in_ps;
+        s_every_250ns <= '0';
+      end if;
+    end if;
+  end process sel_every_250ns;
 
 
 sel_every_10us: div_n
