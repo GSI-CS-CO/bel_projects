@@ -1151,7 +1151,7 @@ end generate fifo_instances;
   -- Time Base
 time_base:zeitbasis_daq
   generic map(
-      CLK_in_Hz       => 125_000_000,
+      CLK_in_Hz       => CLK_sys_in_Hz,
       diag_on         => 0
       )
   port map (
