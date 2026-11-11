@@ -16,6 +16,12 @@ use work.daq_pkg.all;
 --                                      HiRes Timestamp latch now on HiRes Trigger Event, not on HiRes Switch off
 --                                      For Signaltaps better change Samplerate to max than shorten FIFOs
 --                                      crc_daq_out, HiRes_Runs and wait_for_trigger  bugfix
+--                5: 2026Nov11          HiRes_srq fixes:
+--                                      - HiRes trigger only accepted while HiRes is armed (Ena_HiRes) and not yet triggered
+--                                        (no phantom captures, PM FIFO writes, PM timestamp latches or HiRes_srq)
+--                                      - one capture per arming, re-arm by toggling Ena_HiRes
+--                                      - disarming HiRes without completed capture no longer raises HiRes_srq
+--                                      - post-trigger counter counts 250ns samples instead of sysclks (914 samples)
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -327,6 +333,11 @@ architecture daq_arch of daq is
   signal ChRate_gated:            t_daq_ctl(1 to ch_num);
   signal HiRes_runs:              t_daq_ctl(1 to ch_num);
   signal HiRes_runs_del:          t_daq_ctl(1 to ch_num);
+  signal HiRes_triggered:         t_daq_ctl(1 to ch_num); -- HiRes trigger accepted, post-trigger sampling runs
+  signal HiRes_trig_accept:       t_daq_ctl(1 to ch_num); -- the (single) HiRes trigger pulse of an armed capture
+  signal HiRes_done_pulse:        t_daq_ctl(1 to ch_num); -- capture completed regularly (source for HiRes_srq)
+
+  constant c_HiRes_post_trig_samples : unsigned(15 downto 0) := to_unsigned(914, 16); -- 250ns samples after trigger
 
 -- descriptor for DAQ
   signal almost_full_pg1:         t_daq_ctl(1 to ch_num);
@@ -776,7 +787,10 @@ end generate DAQ_Descr;
 -- When Channel Trigger Condition is fired , another 914 words are sampled to fill the Fifo
 -- So we get a 228µs post-trigger and a 25 µs pre-trigger history.
 -- HiRes Capture stops by itself at sample position 914 after trigger event and then it releases an interrupt.
+-- Only the first trigger after arming (rising edge of Ena_HiRes) is accepted; triggers while HiRes is
+-- disabled or after the capture completed are ignored.
 -- For next HiRes capture Ena_HiRes needs to be switched off and on again
+-- Switching Ena_HiRes off before the capture completed aborts it without interrupt.
 
 
 -------------------------------------------PostMortem and HiRes FIFO Control -------------------------------------------------
@@ -884,28 +898,39 @@ PM_Logic : for I in 1 to ch_num generate
                         ;
 
   -------------------------------------------------------------HiRes Trigger Control--------------------------------------------
+  -- A HiRes trigger is only accepted once per arming: capture running (armed) and not yet triggered
+  HiRes_trig_accept(i)  <= Trig_Pulse_HiRes(i) and HiRes_runs(i) and not HiRes_triggered(i);
+
   HiRes_Counter: process (clk_i,nreset)
   begin
     if nreset = '0' then
       HiRes_trig_cntr(i)      <=  (others => '0');
       HiRes_runs(i)           <=  '0';
+      HiRes_triggered(i)      <=  '0';
+      HiRes_done_pulse(i)     <=  '0';
     elsif rising_edge (clk_i) then
+      HiRes_done_pulse(i)     <=  '0';
 
-      if    Stop_HiRes_pulse(i)  ='1' then
+      if    Stop_HiRes_pulse(i)  ='1' then                                                       --disarm/abort: no interrupt
         HiRes_trig_cntr(i)    <=  (others => '0');
         HiRes_runs(i)         <=  '0';
-      elsif Start_HiRes_pulse(i) ='1' then
-        HiRes_trig_cntr(i)    <= (others => '0');                                                 --set counter
-        HiRes_runs(i)         <='1';                                                              --enable HiRes_Counter and wait for Trig_Pulse_HiRes
-      elsif Trig_Pulse_HiRes(i) ='1' or  HiRes_trig_cntr(i) /= x"0000" then
-        if HiRes_trig_cntr(i) /=    x"0392" then
-          HiRes_trig_cntr(i)  <= std_logic_vector(unsigned(HiRes_trig_cntr(i)) + 1);
-          HiRes_runs(i)       <='1';
-        else
-          HiRes_runs(i)       <='0';
+        HiRes_triggered(i)    <=  '0';
+      elsif Start_HiRes_pulse(i) ='1' then                                                       --arm: sample pre-trigger history
+        HiRes_trig_cntr(i)    <=  (others => '0');
+        HiRes_runs(i)         <=  '1';
+        HiRes_triggered(i)    <=  '0';
+      elsif HiRes_trig_accept(i) ='1' then                                                       --trigger: start post-trigger count
+        HiRes_triggered(i)    <=  '1';
+      elsif HiRes_triggered(i) ='1' and HiRes_runs(i) ='1' and Ena_every_250ns ='1' then        --count 250ns samples
+        if unsigned(HiRes_trig_cntr(i)) = c_HiRes_post_trig_samples - 1 then
           HiRes_trig_cntr(i)  <=  (others => '0');
+          HiRes_runs(i)       <=  '0';                                                           --capture completed
+          HiRes_done_pulse(i) <=  '1';                                                           --HiRes_srq
+        else
+          HiRes_trig_cntr(i)  <=  std_logic_vector(unsigned(HiRes_trig_cntr(i)) + 1);
         end if;
       end if;
+      -- HiRes_triggered stays set after completion, so further triggers are ignored until re-armed
     end if;
   end process HiRes_Counter;
 
@@ -949,7 +974,7 @@ PM_Logic : for I in 1 to ch_num generate
      Last_mode_was_HiRes(i)      <= '0';
      PM_Descr_reached_7(i)       <= '0';
     elsif rising_edge (clk_i) then
-      if Stop_PM_pulse(i) ='1' or Trig_Pulse_HiRes(i)='1' then     --new  Tight coupling of Timestamp to HiRes Trigger Event
+      if Stop_PM_pulse(i) ='1' or HiRes_trig_accept(i)='1' then    --Timestamp of PM stop or of the accepted HiRes trigger
       --if Stop_PM_pulse(i) ='1' or (i)='1' then   -- old
         PM_Timestamp_latched(i)   <= Timestamp_cntr;
       end if;
@@ -1142,7 +1167,8 @@ time_base:zeitbasis_daq
 
 IRQ_PULSES: for I in 1 to ch_num generate
   -- IRQ Pulses when HiRes is finished or DAQ Fifo is full
-  HiRes_IRQ_pulse(i)       <= '1' when HiRes_runs(i) ='0' and HiRes_runs_del(i)='1' else '0';
+  -- only a regularly completed capture raises the irq (not an abort by clearing Ena_HiRes)
+  HiRes_IRQ_pulse(i)       <= HiRes_done_pulse(i);
 
   -- ToDo : for Timing optimization HiRes_IRQ_pulse can be delayed by 9 sysclks (the header length)
 
