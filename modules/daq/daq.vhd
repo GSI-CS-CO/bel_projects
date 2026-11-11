@@ -22,6 +22,7 @@ use work.daq_pkg.all;
 --                                      - one capture per arming, re-arm by toggling Ena_HiRes
 --                                      - disarming HiRes without completed capture no longer raises HiRes_srq
 --                                      - post-trigger counter counts 250ns samples instead of sysclks (914 samples)
+--                                      PM/HiRes descriptor append no longer discards samples of a not full PM FIFO
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -368,7 +369,7 @@ architecture daq_arch of daq is
 
   signal PM_Timestamp_latched:    t_daq_ts(1 to ch_num);
   signal PM_Descr_cntr:           t_daq_dctr(1 to ch_num);
-  signal PM_Descr_reached_7:      t_daq_ctl(1 to ch_num);
+  signal PM_Descr_make_room:      t_daq_ctl(1 to ch_num); -- drop oldest PM word while descriptor is written to an (almost) full FIFO
   signal PM_fifo_data:            t_daq_dat(1 to ch_num);
 
 -- input synchronizations
@@ -887,13 +888,19 @@ PM_Logic : for I in 1 to ch_num generate
   Ena_PM_rd(i)     <=  not crc_pm_was_read(i) and not Ena_PM(i) and not Ena_HiRes(i) ;    -- PM Reads only allowed on stopped PM/Hires until CRC was read
 
   -- pm_rd_i is the read signal for the PM fifo, used to shuffle, to get descriptor into fifo and to get captured samples out to SCUB
+  -- Descriptor (9 words) appended to the PM FIFO: drop the oldest sample only when the FIFO would overflow.
+  -- A write to a full FIFO is lost even with a simultaneous read (generic_sync_fifo: we_int = we_i and not full),
+  -- so the FIFO must hold <= 1022 words on each descriptor write: on a full FIFO one word is read at the stop pulse,
+  -- then a word is read along with each descriptor write while 1022 words are stored, except for the last one.
+  -- Full FIFO: 1 + 8 reads, 9 writes (1023 words remain). Not full FIFO: no samples are lost.
+  PM_Descr_make_room(i) <= '1' when PM_Descr_runs(i) = '1' and PM_Descr_cntr(i) /= x"8"
+                                    and unsigned(pm_fifo_words(i)) >= 1022 else '0';
+
   Pm_rd_i(i)       <=  (Ena_every_100us     and   Ena_PM(i)               and Fifo_full_pm(i)) or -- PM rd in PM Mode to shuffle PM Data
-                       (Ena_every_250ns     and   HiRes_runs(i)           and Fifo_full_pm(i)) or -- PM rd in HiRes Mode to shuffle HiRes Data ?!
-                       (PM_Descr_reached_7(i)                                                ) or -- to get PM Descriptor data in Fifo whilst FIFO Full
-                       (Stop_PM_pulse(i)    and   fifo_full_pm(i)                            ) or -- to get PM Descriptor data in Fifo whilst  PM FIFO Full
-                                                                                                  -- PMStop may occur on full fifo or on not full fifo
-                                                                                                  -- only on full fifo we need to shuffle 1 word at PM Stop
-                       (Stop_HiRes_pulse(i)                                                  ) or -- to get HiRes Descriptor data in Fifo whilst PM FIFO Full
+                       (Ena_every_250ns     and   HiRes_runs(i)           and Fifo_full_pm(i)) or -- PM rd in HiRes Mode to shuffle HiRes Data
+                       (PM_Descr_make_room(i)                                                ) or -- make room for descriptor words
+                       (Stop_PM_pulse(i)    and   fifo_full_pm(i)                            ) or -- make room for 1st PM descriptor word
+                       (Stop_HiRes_pulse(i) and   fifo_full_pm(i)                            ) or -- make room for 1st HiRes descriptor word
                        (PMDat_rd_pulse(i)   and   Ena_PM_rd(i)                               )    -- to get captured  samples out to SCUB
                         ;
 
@@ -972,7 +979,6 @@ PM_Logic : for I in 1 to ch_num generate
       PM_Timestamp_latched(i)     <= (others => '0');
       Last_mode_was_PM(i)         <= '0';
      Last_mode_was_HiRes(i)      <= '0';
-     PM_Descr_reached_7(i)       <= '0';
     elsif rising_edge (clk_i) then
       if Stop_PM_pulse(i) ='1' or HiRes_trig_accept(i)='1' then    --Timestamp of PM stop or of the accepted HiRes trigger
       --if Stop_PM_pulse(i) ='1' or (i)='1' then   -- old
@@ -1007,16 +1013,11 @@ PM_Logic : for I in 1 to ch_num generate
       if Stop_PM_pulse(i) ='1' or Stop_HiRes_pulse(i)='1' then
         PM_Descr_cntr(i)      <= (others => '0');
         PM_Descr_runs(i)      <='1';
-        PM_Descr_reached_7(i) <='1';
       elsif PM_Descr_cntr(i) /= x"8"  and PM_Descr_runs(i)='1' then
-       if PM_Descr_cntr(i) = x"7" then
-            PM_Descr_reached_7(i)   <='0';
-       end if;
         PM_Descr_cntr(i)      <= std_logic_vector(unsigned(PM_Descr_cntr(i)) + 1);
         PM_Descr_runs(i)      <='1';
       else
         PM_Descr_runs(i)      <='0';
-        PM_Descr_reached_7(i) <='0';
       end if;
     end if;
   end process PM_Descr_Logic;
