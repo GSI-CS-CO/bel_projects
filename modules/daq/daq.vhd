@@ -24,6 +24,8 @@ use work.daq_pkg.all;
 --                                      - post-trigger counter counts 250ns samples instead of sysclks (914 samples)
 --                                      PM/HiRes descriptor append no longer discards samples of a not full PM FIFO
 --                                      zeitbasis_daq: 250ns sample enable exact on average (was 248ns)
+--                                      DAQ trigger mode: Trig_dly_cnt compared with a 4 bit literal never became
+--                                        "zero", so sampling never started in trigger mode
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -480,7 +482,7 @@ Trigger_Registered_Logic : FOR i IN 1 TO ch_num GENERATE
       --Count down with Channel Rate after preload on trigger pulse
       IF (Ena_DAQ_Start_pulse(i) = '1' AND Ena_TrigMod(i) = '1') THEN
         Trig_dly_cnt(i) <= Trig_dly_word_Ch (i);      -- initial load
-      ELSIF Trig_dly_cnt(i) /= "0000" AND ChRate(i) = '1' AND Wait_for_Trigger(i) = '0' THEN
+      ELSIF Trig_dly_cnt(i) /= x"0000" AND ChRate(i) = '1' AND Wait_for_Trigger(i) = '0' THEN
         -- count on each tick until zero
         Trig_dly_cnt(i) <= std_logic_vector(unsigned(Trig_dly_cnt(i)) - 1);
       ELSE
@@ -502,7 +504,7 @@ Trigger_Registered_Logic : FOR i IN 1 TO ch_num GENERATE
         IF Wait_for_Trigger(i) = '1' THEN
           Ena_Sampling(i) <= '0';            -- waiting for trigger event
         ELSE
-          IF Trig_dly_cnt(i) /= "0000" THEN
+          IF Trig_dly_cnt(i) /= x"0000" THEN       -- 16 bit compare (a 4 bit literal never matched)
             Ena_Sampling(i) <= '0';          -- waiting for triggercounter
           ELSE
             Ena_Sampling(i) <= '1';          -- Condition fulfilled
