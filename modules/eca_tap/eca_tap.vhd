@@ -68,6 +68,14 @@ architecture rtl of eca_tap is
 
   signal s_empty, s_full, r_push, s_pop : std_logic;
   signal s_time_sys : std_logic_vector(63 downto 0);
+  signal r_time_sys : std_logic_vector(63 downto 0) := (others => '0');
+  signal s_time_now : std_logic_vector(63 downto 0);
+  signal r_push_div : unsigned(1 downto 0) := (others => '0');
+
+  function f_eca_tap_bool(x : boolean) return std_logic is
+  begin
+    if x then return '1'; else return '0'; end if;
+  end function;
 
   constant c_DIFF_MIN   : natural := 0;
   constant c_DIFF_MAX   : natural := 1;
@@ -126,14 +134,36 @@ instOn: if g_build_tap = TRUE generate
 
   s_pop <= not s_empty;
 
+  -- Push a time sample every 3rd clk_ref (41.7 MHz). clk_sys and clk_ref come from different oscillators,
+  -- and pushing every 2nd clk_ref (62.5 MHz) can be slightly faster than popping one per clk_sys. The FIFO
+  -- then fills up and the tap compares against a time up to ~88 ns old, depending on the board's oscillator
+  -- offset. At 41.7 MHz the reader always keeps up, so the FIFO stays nearly empty on every board.
   tsin : process(clk_ref_i)
   begin
     if rising_edge(clk_ref_i) then
         if(rst_ref_n_i = '0') then
-          r_push <= '0';
+          r_push     <= '0';
+          r_push_div <= (others => '0');
         else
-          r_push <= not r_push and not s_full; -- ref clk / 2
+          if r_push_div = 2 then
+            r_push_div <= (others => '0');
+          else
+            r_push_div <= r_push_div + 1;
+          end if;
+          r_push <= f_eca_tap_bool(r_push_div = 2) and not s_full;
         end if;
+    end if;
+  end process;
+
+  -- With show-ahead, q_o is only valid while the FIFO is not empty. When empty it shows a slot that may not
+  -- have been written yet, i.e. an old sample. Use the FIFO head while there is one, otherwise the last
+  -- popped time.
+  tsout : process(clk_sys_i)
+  begin
+    if rising_edge(clk_sys_i) then
+      if s_pop = '1' then
+        r_time_sys <= s_time_sys;
+      end if;
     end if;
   end process;
 
@@ -184,7 +214,8 @@ instOn: if g_build_tap = TRUE generate
 
   s_dl      <= signed(r_dl_hi & r_dl_lo);                            -- deadline ts registers
 
-  s_diff    <= s_dl - signed(s_time_sys);                         -- deadline diff
+  s_time_now <= s_time_sys when s_empty = '0' else r_time_sys;
+  s_diff    <= s_dl - signed(s_time_now);                         -- deadline diff
 
   -- Timing messages carry no magic word, the only framing is the one eca_wb_event applies:
   -- count modulo 8 from the start of a cycle, any low CYC discards a partial message.
