@@ -58,12 +58,12 @@ architecture rtl of eca_tap is
 
   signal r_dl_hi, r_dl_lo : unsigned(31 downto 0) := (others => '0'); 
   signal r_min, r_max, s_dl, r_diff_acc, r_diff, s_diff : signed(63 downto 0) := (others => '0'); --check again - do we need it that wide?
-  signal r_cnt_word : unsigned(3 downto 0) := (others => '0'); 
+  signal r_cnt_word : unsigned(2 downto 0) := (others => '0'); -- position inside the 8 word message, follows eca_wb_event S0..S7
   signal r_cnt_msg  : unsigned(63 downto 0) := (others => '0');
   signal r_cnt_late  : unsigned(31 downto 0) := (others => '0');
   signal s_diff_neg, s_diff_le_max_offs, s_diff_lo_lt_offs : std_logic := '0';
   signal r_is_late : std_logic_vector(0 downto 0) := (others => '0');
-  signal s_en, r_en0, r_en1, s_push, s_new_min, s_new_max, s_inc_msg : std_logic := '0';
+  signal r_en, r_en0, r_en1, s_push, s_last_word, s_new_min, s_new_max : std_logic := '0';
   signal s_valid : std_logic_vector(0 downto 0) := (others => '0');
 
   signal s_empty, s_full, r_push, s_pop : std_logic;
@@ -167,13 +167,14 @@ instOn: if g_build_tap = TRUE generate
     ctrl_o        => ctrl_o  );
 
 
-  s_valid(0)        <= not (s_en or r_en0);
+  s_valid(0)        <= not (r_en or r_en0);
   s_ctrl_cnt_msg_i  <= std_logic_vector(r_cnt_msg);
   s_ctrl_diff_acc_i <= std_logic_vector(r_diff_acc);
   s_ctrl_diff_min_i <= std_logic_vector(r_min);
   s_ctrl_diff_max_i <= std_logic_vector(r_max);
 
-  s_push    <= tap_in_i.cyc AND tap_in_i.stb AND NOT tap_out_i.stall; -- incoming word enable
+  -- incoming word enable. Only writes advance the ECA input, reads are acked and ignored
+  s_push    <= tap_in_i.cyc AND tap_in_i.stb AND tap_in_i.we AND NOT tap_out_i.stall;
 
   s_new_min <= '1' when r_diff < r_min                               -- found new minimum?
           else '0';
@@ -185,20 +186,26 @@ instOn: if g_build_tap = TRUE generate
 
   s_diff    <= s_dl - signed(s_time_sys);                         -- deadline diff
 
-  --no protection against invalid timing messages, but that can come later
-  s_inc_msg   <= r_cnt_word(r_cnt_word'left);                         -- word count underflow
-  s_en        <= s_inc_msg;                                           -- enable signal
+  -- Timing messages carry no magic word, the only framing is the one eca_wb_event applies:
+  -- count modulo 8 from the start of a cycle, any low CYC discards a partial message.
+  -- One cycle may carry several messages, so CYC is not required to fall after each one.
+  -- Tracking this independent of capture, clear and reset keeps the tap aligned with the ECA.
+  s_last_word <= s_push when r_cnt_word = 7 else '0';
 
   word_cnt : process(clk_sys_i)
   begin
     if rising_edge(clk_sys_i) then
-      if(rst_sys_n_i = '0' or s_en = '1') then -- reset also on underflow
-        r_cnt_word <= to_unsigned(7, r_cnt_word'length);      
+      if rst_sys_n_i = '0' then
+        r_cnt_word <= (others => '0');
+        r_en       <= '0';
       else
-        if s_push = '1' then
-          r_cnt_word <= r_cnt_word - resize(unsigned(s_ctrl_capture_o), r_cnt_word'length);      
-        end if; 
-      end if;   
+        r_en <= s_last_word and s_ctrl_capture_o(0); -- on r_en = '1', s_dl contains timestamp
+        if tap_in_i.cyc = '0' then
+          r_cnt_word <= (others => '0');
+        elsif s_push = '1' then
+          r_cnt_word <= r_cnt_word + 1;              -- wraps, next message in the same cycle
+        end if;
+      end if;
     end if;
   end process;
 
@@ -242,12 +249,13 @@ instOn: if g_build_tap = TRUE generate
         r_dl_lo             <= (others => '0');
         r_min               <= (others => '1'); -- set rmin to maximum positive value 
         r_min(r_min'left)   <= '0';
-        r_max               <= (others => '1'); -- set rmax to maximum negative value 
+        r_max               <= (others => '0'); -- set rmax to maximum negative value
+        r_max(r_max'left)   <= '1';  -- (all ones would be -1, which hides negative maxima)
         r_diff_acc          <= (others => '0');
         r_cnt_msg           <= (others => '0');
         r_en0               <= '0';
       else
-        r_en0  <= s_en;  -- on r_en = '1', s_dl contains timestamp
+        r_en0  <= r_en;
         r_diff <= s_diff;
 
         if s_push = '1' then  -- save word on push
@@ -264,7 +272,8 @@ instOn: if g_build_tap = TRUE generate
 
         -- Diff Max
         if s_ctrl_clear_o(c_DIFF_MAX) = '1' then
-          r_max <= (others => '1'); -- set rmax to maximum negative value 
+          r_max <= (others => '0'); -- set rmax to maximum negative value
+          r_max(r_max'left) <= '1';  -- (all ones would be -1, which hides negative maxima)
         elsif (s_new_max and r_en0) = '1' then 
           r_max <= r_diff;  -- save maximum diff
         end if;
