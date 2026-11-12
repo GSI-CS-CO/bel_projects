@@ -26,6 +26,10 @@ use work.daq_pkg.all;
 --                                      zeitbasis_daq: 250ns sample enable exact on average (was 248ns)
 --                                      DAQ trigger mode: Trig_dly_cnt compared with a 4 bit literal never became
 --                                        "zero", so sampling never started in trigger mode
+--                                      DAQ slow host: a full page waits until the host has read the other page
+--                                        (new samples are dropped meanwhile); no more page swap during readout
+--                                        and no more reset of both pages on overflow (announced data was lost)
+--                                        reminder daq_srq every 1ms while a full page waits for the host
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -256,7 +260,14 @@ architecture daq_arch of daq is
 
   signal fifo_full_pulse_pg1:     t_daq_ctl(1 to ch_num);
   signal fifo_full_pulse_pg2:     t_daq_ctl(1 to ch_num);
-  signal DAQ_FIFO_Overflow:       t_daq_ctl(1 to ch_num);
+  signal DAQ_swap_req:            t_daq_ctl(1 to ch_num); -- active page reached 502 samples
+  signal DAQ_page_pending:        t_daq_ctl(1 to ch_num); -- full active page waits for the host to free the inactive page
+  signal DAQ_page_swap:           t_daq_ctl(1 to ch_num); -- swap pages, append descriptor
+  signal DAQ_inactive_empty:      t_daq_ctl(1 to ch_num);
+  signal DAQ_inactive_tick:       t_daq_ctl(1 to ch_num); -- inactive page empty, 1st Ena_every_10us tick seen
+  signal DAQ_inactive_aged:       t_daq_ctl(1 to ch_num); -- inactive page empty for >= 10us (2nd tick seen)
+  signal DAQ_inactive_free:       t_daq_ctl(1 to ch_num); -- inactive page completely read by the host
+  signal DAQ_remind_pulse:        t_daq_ctl(1 to ch_num); -- re-raise daq irq while a full page waits
 
   signal page1_active:            t_daq_ctl(1 to ch_num);
 
@@ -470,7 +481,7 @@ end generate Pulses_on_trigger_sources;
 Trigger_Registered_Logic : FOR i IN 1 TO ch_num GENERATE
   Ena_DAQ_Start_pulse(i) <=     Ena_DAQ(i) AND NOT Ena_DAQ_del(i);
   Ena_DAQ_Stopp_pulse(i) <= NOT Ena_DAQ(i) AND     Ena_DAQ_del(i);
-  nSClr_DAQ_FIFO(i)      <= NOT (Ena_DAQ_Start_pulse(i) OR Reset OR DAQ_FIFO_Overflow(i));
+  nSClr_DAQ_FIFO(i)      <= NOT (Ena_DAQ_Start_pulse(i) OR Reset);
 
   PreTrigger_DelayCntr : PROCESS (clk_i, nReset)
   BEGIN
@@ -599,7 +610,13 @@ rd_pulses: process (clk_i, nReset)
 
 -- DAQ Fifo Full generates  daq_srq pulse
 -- SCU is requested to empty DAQ Fifo before next page is filled.
--- In case of DAQ_FIFO_Overflow(both pages full) and fifo was not emptied , both fifo pages are reset by logic
+-- If the host has not completely read the inactive page when the active page reaches 502 samples, the active
+-- page is held (DAQ_page_pending): no further samples are written (they are lost), no page swap, no daq_srq.
+-- Pages swap as soon as the inactive page is free (empty and its CRC read, or empty for 10..20us for hosts which
+-- do not read the CRC); then the descriptor is appended and daq_srq is raised. Announced data is never discarded.
+-- The descriptor timestamp is latched at the 502nd sample, so lost samples show up as a timestamp gap.
+-- While a full page waits, daq_srq / the daq_irq_reg bit are raised again (at start and every 1ms) as a
+-- reminder for the still unread page, so a lost pending bit does not stall the channel.
 
 ----------------------------------- Generate Sample Rates for DAQ Channels------------------------------------
 Sample_Rates : for I in 1 to ch_num generate
@@ -627,7 +644,7 @@ fifo_logic: for i in 1 to ch_num generate
 -- rd_DAQDat generated from SCU Bus fifo read access
 DAQDat_rd_pulse(i) <= rd_DAQDat_del(i) and not rd_DAQDat(i);
 
-page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ_Descr_runs,DAQDat_rd_pulse)
+page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ_Descr_runs,DAQDat_rd_pulse,DAQ_page_pending)
   --todo: Improve case when DAQ_Descr_runs and page changes (should never occur)
   --todo: Maybe set some error bit in Descriptor Header for "false read operation"
 
@@ -635,7 +652,7 @@ page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ
     if page1_active(i)='1' then                            --page 1 active
 
       rd_pg1(i)<= '0';                                     --active page
-      we_pg1(i)<= ChRate_gated(i);
+      we_pg1(i)<= ChRate_gated(i) and not DAQ_page_pending(i);  --no samples while full page waits for swap
 
       if DAQ_Descr_runs(i) ='1' then                       --passive page
         rd_pg2(i)<= '0';
@@ -647,7 +664,7 @@ page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ
     else                                                   --page 2 active
 
       rd_pg2(i)<= '0';                                     --active page
-      we_pg2(i)<= ChRate_gated(i);
+      we_pg2(i)<= ChRate_gated(i) and not DAQ_page_pending(i);  --no samples while full page waits for swap
 
       if DAQ_Descr_runs(i) ='1' then                       --passive page
         rd_pg1(i)<= '0';
@@ -661,7 +678,20 @@ page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ
   end process page_access_cntrl;
 
 
--- Determine Page Active Condition on Fifo Full signals
+-- Page swap: active page reached 502 samples (almost full) and the inactive page has been read by the host
+DAQ_swap_req(i)       <= (almost_full_pulse_pg1(i) and     page1_active(i)) or
+                         (almost_full_pulse_pg2(i) and not page1_active(i));
+DAQ_inactive_empty(i) <= fifo_empty_pg2(i) when page1_active(i) = '1' else fifo_empty_pg1(i);
+-- CRC is the last word of a packet: wait for its readout, but only 10..20us for hosts which skip it
+DAQ_inactive_free(i)  <= DAQ_inactive_empty(i) and (crc_daq_was_read(i) or DAQ_inactive_aged(i));
+DAQ_page_swap(i)      <= (DAQ_swap_req(i) or DAQ_page_pending(i)) and DAQ_inactive_free(i);
+-- Reminder irq while a full page waits for the host: when the waiting starts and every 1ms afterwards.
+-- Re-sets the pending bit in daq_irq_reg, so a host which lost it (e.g. cleared by a read-modify-write of
+-- daq_irq_reg for another channel) still reads the announced page; otherwise the channel would stall.
+DAQ_remind_pulse(i)   <= not DAQ_inactive_free(i) and
+                         (DAQ_swap_req(i) or (DAQ_page_pending(i) and Ena_every_1ms));
+
+-- Determine Page Active Condition
 fifo_cntrl: process (clk_i, nReset)
   begin
     if nReset = '0' then
@@ -672,7 +702,9 @@ fifo_cntrl: process (clk_i, nReset)
       Ena_PM_del(i)           <='0';
 
       page1_active(i)         <='1';
-      DAQ_FIFO_Overflow(i)    <='0';
+      DAQ_page_pending(i)     <='0';
+      DAQ_inactive_tick(i)    <='0';
+      DAQ_inactive_aged(i)    <='0';
 
     elsif rising_edge(clk_i) then
       fifo_full_pg1_del(i)    <=fifo_full_pg1(i);   --for interrupt pulse on Page Full
@@ -685,18 +717,27 @@ fifo_cntrl: process (clk_i, nReset)
       Ena_PM_del(i)           <= Ena_PM(i);         --to clear the Fifo on PM DAQ start
 
 
-      if    almost_full_pulse_pg2(i) ='1' or Ena_DAQ_Start_pulse(i)='1' then
+      if    Ena_DAQ_Start_pulse(i) ='1' then
         page1_active(i)       <='1';
-      elsif almost_full_pulse_pg1(i) ='1' then
-        page1_active(i)       <='0';
+        DAQ_page_pending(i)   <='0';
+        DAQ_inactive_tick(i)  <='0';
+        DAQ_inactive_aged(i)  <='0';
+      elsif DAQ_page_swap(i) ='1' then
+        page1_active(i)       <= not page1_active(i);
+        DAQ_page_pending(i)   <='0';
+        DAQ_inactive_tick(i)  <='0';
+        DAQ_inactive_aged(i)  <='0';
       else
-        null ;
-      end if;
-
-      if    fifo_full_pg1(i) = '1' and fifo_full_pg2(i) ='1' then
-        DAQ_FIFO_Overflow(i)  <='1';                --reset both fifo pages when not served
-      else
-        DAQ_FIFO_Overflow(i)  <='0';
+        if DAQ_swap_req(i) ='1' then
+          DAQ_page_pending(i) <='1';                --inactive page not yet read: hold the full page
+        end if;
+        if DAQ_inactive_empty(i) ='0' then
+          DAQ_inactive_tick(i)<='0';
+          DAQ_inactive_aged(i)<='0';
+        elsif Ena_every_10us ='1' then              --2 ticks: empty for at least 10us
+          DAQ_inactive_tick(i)<='1';
+          DAQ_inactive_aged(i)<= DAQ_inactive_tick(i);
+        end if;
       end if;
 
 
@@ -712,7 +753,9 @@ end generate fifo_logic;
 --  Descriptor clocks and Descriptor data for shadow fifo is generated here
 --  DAQ Descriptor is loaded on 9 following sysclk cycles after page daq swapped inactive.
 --  Then Interrupt is generated with Fifo Full of shadow fifo
---  Page swaps from active to shadow fifo on (FifoLength minus 9) due to almost_full_pulse
+--  Page swaps from active to shadow fifo on (FifoLength minus 9) due to almost_full_pulse,
+--  delayed until the shadow fifo was read by the host (DAQ_page_swap).
+--  The timestamp is latched at the 502nd sample (DAQ_swap_req), not at the (possibly delayed) swap.
 
 
 DAQ_Descr: for i in 1 to ch_num generate
@@ -725,13 +768,11 @@ DAQ_Descr: for i in 1 to ch_num generate
       DAQ_Descr_runs(i)            <=  '0';
       DAQ_Timestamp_latched(i)     <= (others => '0');
     elsif rising_edge (clk_i) then
-      if almost_full_pulse_pg1(i) ='1' or almost_full_pulse_pg2(i)='1' then
+      if DAQ_swap_req(i) ='1' then
         DAQ_Timestamp_latched(i)   <= Timestamp_cntr;
-      else
-        null;
       end if;
 
-      if almost_full_pulse_pg1(i) ='1' or almost_full_pulse_pg2(i)='1' then
+      if DAQ_page_swap(i) ='1' then
         DAQ_Descr_cntr(i)      <= (others => '0');
         DAQ_Descr_runs(i)      <='1';
       elsif DAQ_Descr_cntr(i) /= x"8"  and DAQ_Descr_runs(i)='1' then
@@ -1176,7 +1217,7 @@ IRQ_PULSES: for I in 1 to ch_num generate
 
   -- ToDo : for Timing optimization HiRes_IRQ_pulse can be delayed by 9 sysclks (the header length)
 
-  daq_irq_pulse(i)         <= fifo_full_pulse_pg1(i) or      fifo_full_pulse_pg2(i);
+  daq_irq_pulse(i)         <= fifo_full_pulse_pg1(i) or      fifo_full_pulse_pg2(i) or DAQ_remind_pulse(i);
   fifo_full_pulse_pg1(i)   <= fifo_full_pg1(i)       and not fifo_full_pg1_del(i);
   fifo_full_pulse_pg2(i)   <= fifo_full_pg2(i)       and not fifo_full_pg2_del(i);
 
