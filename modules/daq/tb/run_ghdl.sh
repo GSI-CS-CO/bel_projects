@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Compile and run the DAQ HiRes testbench with GHDL.
+# Compile and run the DAQ testbenches with GHDL.
 #
 # usage: tb/run_ghdl.sh [path/to/daq.vhd]     (default: ../daq.vhd)
+#        TBS="daq_trigger_tb" tb/run_ghdl.sh   (testbenches to run, default: all)
 #        WORK=<dir> tb/run_ghdl.sh             (build directory, default: a temp dir)
-#        WAVE=1 tb/run_ghdl.sh                 (also write daq_hires_tb.ghw into the build dir)
+#        WAVE=1 tb/run_ghdl.sh                 (also write <tb>.ghw into the build dir)
+#
+# Exit status is non-zero if any testbench fails.
 #
 # GHDL requires locally static case choices; daq.vhd and daq_chan_reg_logic.vhd use generic based
 # addresses as choices (accepted by Quartus). For simulation only, sim copies are made in which the
@@ -49,15 +52,26 @@ SRCS=(
   daq_chan_reg_logic_sim.vhd
   daq_sim.vhd
   "$TB_DIR/daq_hires_tb.vhd"
+  "$TB_DIR/daq_trigger_tb.vhd"
 )
+TBS=(${TBS:-daq_hires_tb daq_trigger_tb})
 
 for f in "${SRCS[@]}"; do
   ghdl -a "${FLAGS[@]}" -Wno-shared -Wno-hide -Wno-others "$f"
 done
-# fail on unbound components instead of silently simulating open instances
-ghdl -e "${FLAGS[@]}" -Werror=binding daq_hires_tb
-
-RUN_OPTS=(--assert-level=failure --ieee-asserts=disable-at-0)
-[[ "${WAVE:-0}" != 0 ]] && RUN_OPTS+=(--wave="$WORK/daq_hires_tb.ghw")
 echo "build dir: $WORK"
-ghdl -r "${FLAGS[@]}" daq_hires_tb "${RUN_OPTS[@]}"
+failed=()
+for tb in "${TBS[@]}"; do
+  echo "=== $tb"
+  # fail on unbound components instead of silently simulating open instances
+  ghdl -e "${FLAGS[@]}" -Werror=binding "$tb"
+  RUN_OPTS=(--assert-level=failure --ieee-asserts=disable-at-0)
+  [[ "${WAVE:-0}" != 0 ]] && RUN_OPTS+=(--wave="$WORK/$tb.ghw")
+  ghdl -r "${FLAGS[@]}" "$tb" "${RUN_OPTS[@]}" || failed+=("$tb")
+done
+
+if ((${#failed[@]})); then
+  echo "FAILED: ${failed[*]}"
+  exit 1
+fi
+echo "all testbenches passed: ${TBS[*]}"
