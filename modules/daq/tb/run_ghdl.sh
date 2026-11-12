@@ -53,8 +53,9 @@ SRCS=(
   daq_sim.vhd
   "$TB_DIR/daq_hires_tb.vhd"
   "$TB_DIR/daq_trigger_tb.vhd"
+  "$TB_DIR/daq_overflow_tb.vhd"
 )
-TBS=(${TBS:-daq_hires_tb daq_trigger_tb})
+TBS=(${TBS:-daq_hires_tb daq_trigger_tb daq_overflow_tb})
 
 for f in "${SRCS[@]}"; do
   ghdl -a "${FLAGS[@]}" -Wno-shared -Wno-hide -Wno-others "$f"
