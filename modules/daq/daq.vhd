@@ -30,6 +30,8 @@ use work.daq_pkg.all;
 --                                        (new samples are dropped meanwhile); no more page swap during readout
 --                                        and no more reset of both pages on overflow (announced data was lost)
 --                                        reminder daq_srq every 1ms while a full page waits for the host
+--                                      pending irq bits cleared on (re)start of their channel (DAQ start resp.
+--                                        HiRes arm / PM start), they referred to data of the previous run
 --
 ------------------------------------------------------------------------------------------------------------------------------------
 
@@ -1237,7 +1239,10 @@ IRQ_PULSES: for I in 1 to ch_num generate
       -- Keep in mind: ch_num i is from 1..16, bit position is from 0..15
       -- Writing 1 to a certain bit position clear the stored bit in daq_irq_reg or hires_irq_reg
       -- If writing a 1 to a reg bit whilst daq_irq_pulse occurs at the same time, pulse wins !
-      if daq_irq_reg_wr = '1' and Data_from_SCUB_LA(i-1)='1'  and daq_irq_pulse(i)='0' then      -- no irq should be lost
+      -- A (re)start of the channel clears its bit: it refers to data of the previous run, which is cleared.
+      if Ena_DAQ_Start_pulse(i) = '1' then                                                       -- DAQ FIFOs cleared
+         daq_irq_reg(i) <= '0';
+      elsif daq_irq_reg_wr = '1' and Data_from_SCUB_LA(i-1)='1'  and daq_irq_pulse(i)='0' then   -- no irq should be lost
          daq_irq_reg(i) <= '0';
       elsif daq_irq_pulse(i) ='1' then
          daq_irq_reg(i) <= '1';
@@ -1245,7 +1250,9 @@ IRQ_PULSES: for I in 1 to ch_num generate
          null;
       end if;
 
-      if HiRes_irq_reg_wr = '1'and Data_from_SCUB_LA(i-1)='1' and HiRes_irq_pulse(i)='0' then  -- no irq should be lost
+      if Start_HiRes_pulse(i) = '1' or Start_PM_pulse(i) = '1' then                              -- PM FIFO cleared
+         HiRes_irq_reg(i) <= '0';
+      elsif HiRes_irq_reg_wr = '1'and Data_from_SCUB_LA(i-1)='1' and HiRes_irq_pulse(i)='0' then  -- no irq should be lost
          HiRes_irq_reg(i) <= '0';
       elsif HiRes_irq_pulse(i) ='1' then
          HiRes_irq_reg(i) <= '1';
