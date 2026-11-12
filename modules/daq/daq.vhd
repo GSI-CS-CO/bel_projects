@@ -625,7 +625,7 @@ fifo_logic: for i in 1 to ch_num generate
 -- rd_DAQDat generated from SCU Bus fifo read access
 DAQDat_rd_pulse(i) <= rd_DAQDat_del(i) and not rd_DAQDat(i);
 
-page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ_Descr_runs)
+page_access_cntrl:process (page1_active,rd_DAQDat,ChRate_gated,rd_DAQDat_del,DAQ_Descr_runs,DAQDat_rd_pulse)
   --todo: Improve case when DAQ_Descr_runs and page changes (should never occur)
   --todo: Maybe set some error bit in Descriptor Header for "false read operation"
 
