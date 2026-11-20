@@ -152,8 +152,9 @@ measure_nw_perf() {
 
     # use nameref to return a value to the given input parameter
     local -n max_rx_rate="$1"    # RX msg rate
-    # $2 - optional counter for measurement
-    local measure_cnt=$2
+    local -n max_eca_dly="$2"    # ECA delay
+    # $3 - optional counter for measurement
+    local measure_cnt=$3
 
     echo -e "start the measurement: $measure_cnt\n"
 
@@ -288,6 +289,10 @@ measure_nw_perf() {
     msg_rate=$(run_remote $rxscu "source setup_local.sh && result_msg_rate \$rx_node_dev")
     array_msg_rate=($msg_rate) # convert to array
     max_rx_rate="${array_msg_rate[2]}" # return the RX msg rate
+
+    eca_delay=$(run_remote $rxscu "source setup_local.sh && result_eca_delay \$rx_node_dev")
+    array_eca_delay=($eca_delay) # convert to array
+    max_eca_delay="${array_eca_delay[2]}" # return the ECA delay
 }
 
 measure_ttl() {
@@ -412,8 +417,11 @@ max_rx_msg_rate=${msg_rates[$idx_msg_period]}
 deviation=$(( max_rx_msg_rate * ${c_percent_dev:-0} / 100 ))
 rx_rate_threshold=$(( max_rx_msg_rate + deviation ))
 
+max_eca_delay=0
+min_max=(999999999 0 999999999 0) # rx_rate, eca_delay
+
 while [ $max_rx_msg_rate -le $rx_rate_threshold ]; do # normal/expected behaviour
-    measure_nw_perf max_rx_msg_rate  $measure_cnt     # get the max RX msg rate
+    measure_nw_perf max_rx_msg_rate max_eca_delay $measure_cnt     # get the max RX msg rate
 
     max_rx_msg_rate=${max_rx_msg_rate%%.*}            # handle a missing or zero value
     if ! [[ "$max_rx_msg_rate" =~  ^[0-9]+$ ]] || [ $max_rx_msg_rate -eq 0 ]; then
@@ -421,7 +429,36 @@ while [ $max_rx_msg_rate -le $rx_rate_threshold ]; do # normal/expected behaviou
         exit 1
     fi
 
+    max_eca_delay=${max_eca_delay%%.*}                # handle a missing or zero value
+    if ! [[ "$max_eca_delay" =~  ^[0-9]+$ ]] || [ $max_eca_delay -eq 0 ]; then
+        echo "Invalid max ECA delay: $max_eca_delay. Exit!"
+        exit 1
+    fi
+
     max_rx_msg_rate=$(( 10#$max_rx_msg_rate ))        # convert a string to integer
+    max_eca_delay=$(( 10#$max_eca_delay ))            # convert a string to integer
+
+    # min/max: rx_rate, eca_delay
+    if [ $max_rx_msg_rate -gt ${min_max[1]} ]; then
+        min_max[1]=$max_rx_msg_rate
+    fi
+
+    if [ $max_rx_msg_rate -lt ${min_max[0]} ]; then
+        min_max[0]=$max_rx_msg_rate
+    fi
+
+    if [ $max_eca_delay -gt ${min_max[3]} ]; then
+        min_max[3]=$max_eca_delay
+    fi
+
+    if [ $max_eca_delay -lt ${min_max[2]} ]; then
+        min_max[2]=$max_eca_delay
+    fi
+
+    echo -e "\n \
+    ECA min/max    : ${min_max[2]} ${min_max[3]} \
+    RX rate min/max: ${min_max[0]} ${min_max[1]} \
+    \n"
 
     if [ -z "$c_percent_dev" ]; then
         break
