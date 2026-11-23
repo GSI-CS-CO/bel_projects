@@ -31,30 +31,34 @@ eca_max_3 = np.array([float(x) for x in data[8][1:]])
 
 
 # Calculate mean values and asymmetric error bars
-def calculate_errors(min_values, max_values):
+def calculate_errors(reference, min_values, max_values):
 
     minimum = np.minimum(min_values, max_values)
     maximum = np.maximum(min_values, max_values)
 
-    mean = (minimum + maximum) / 2
+    # Calculate deviations relative to TX rate
+    lower = minimum - reference
+    upper = maximum - reference
 
-    lower_error = mean - minimum
-    upper_error = maximum - mean
+    # Error bar starts at lower deviation and ends at upper deviation
+    mean = (lower + upper) / 2
+
+    lower_error = mean - lower
+    upper_error = upper - mean
 
     return mean, [lower_error, upper_error]
 
 
 # Function to show minimum and maximum values on the graph
-
-def add_min_max_labels(ax, x, min_values, max_values,
+def add_min_max_labels(ax, x, reference, min_values, max_values,
                        color, x_offset=0, offset=8, fontsize=8):
 
-    minimum = np.minimum(min_values, max_values)
-    maximum = np.maximum(min_values, max_values)
+    minimum = np.minimum(min_values, max_values) - reference
+    maximum = np.maximum(min_values, max_values) - reference
 
     for i in range(len(x)):
 
-        # Minimum value
+        # Minimum deviation
         ax.annotate(
             f'{minimum[i]:.0f}',
             (x[i], minimum[i]),
@@ -66,7 +70,7 @@ def add_min_max_labels(ax, x, min_values, max_values,
             color=color
         )
 
-        # Maximum value
+        # Maximum deviation
         ax.annotate(
             f'{maximum[i]:.0f}',
             (x[i], maximum[i]),
@@ -80,11 +84,12 @@ def add_min_max_labels(ax, x, min_values, max_values,
 
 
 # Calculate mean values and error bars
-rx_mean_0, rx_err_0 = calculate_errors(rx_min_0, rx_max_0)
-rx_mean_3, rx_err_3 = calculate_errors(rx_min_3, rx_max_3)
+rx_mean_0, rx_err_0 = calculate_errors(tx_rate, rx_min_0, rx_max_0)
+rx_mean_3, rx_err_3 = calculate_errors(tx_rate, rx_min_3, rx_max_3)
 
-eca_mean_0, eca_err_0 = calculate_errors(eca_min_0, eca_max_0)
-eca_mean_3, eca_err_3 = calculate_errors(eca_min_3, eca_max_3)
+# for ECA delay reference=0 (instead of tx_rate)
+eca_mean_0, eca_err_0 = calculate_errors(0, eca_min_0, eca_max_0)
+eca_mean_3, eca_err_3 = calculate_errors(0, eca_min_3, eca_max_3)
 
 
 # Create plots
@@ -115,29 +120,30 @@ axes[0].errorbar(
 
 # Display minimum and maximum values
 add_min_max_labels(
-    axes[0], tx_rate, rx_min_0, rx_max_0, color_0, x_offset=-12
+    axes[0], tx_rate, tx_rate, rx_min_0, rx_max_0, color_0, x_offset=-12
 )
 
 add_min_max_labels(
-    axes[0], tx_rate, rx_min_3, rx_max_3, color_3, x_offset=12
+    axes[0], tx_rate, tx_rate, rx_min_3, rx_max_3, color_3, x_offset=12
 )
 
 axes[0].set_xlabel('TX rate [us]')
-axes[0].set_ylabel('max. RX rate [us]')
-axes[0].set_title('max. RX rate vs. TX rate')
+axes[0].set_ylabel('RX rate dev. [us]')
+axes[0].set_title('RX rate deviation vs. TX rate')
+
+# log scale for x-axis
+axes[0].set_xscale('log')
 
 # mark measurement points on x-axis
 axes[0].set_xticks(tx_rate)
+axes[0].set_xticklabels([f'{x:.0f}' for x in tx_rate])
 axes[0].tick_params(axis='x', which='major', length=7, width=1.5)
 
 # inverted axis
 axes[0].xaxis.set_inverted(True)
 
-# log scale for y-axis
-axes[0].set_yscale('log')
-
 axes[0].grid(True, axis='x', linestyle=':', alpha=0.5)
-axes[0].legend()
+axes[0].legend(loc='lower left')
 
 
 # --------------------------------------------------
@@ -158,28 +164,29 @@ axes[1].errorbar(
     label='DM BC = 3,3 KHz'
 )
 
-# Display minimum and maximum values
+# Display minimum and maximum values (reference=0, not tx_rate)
 add_min_max_labels(
-    axes[1], tx_rate, eca_min_0, eca_max_0, color_0, x_offset=-12
+    axes[1], tx_rate, 0, eca_min_0, eca_max_0, color_0, x_offset=-12
 )
 
 add_min_max_labels(
-    axes[1], tx_rate, eca_min_3, eca_max_3, color_3, x_offset=12
+    axes[1], tx_rate, 0, eca_min_3, eca_max_3, color_3, x_offset=12
 )
 
 axes[1].set_xlabel('TX rate [us]')
-axes[1].set_ylabel('max. ECA delay [us]')
-axes[1].set_title('max. ECA delay vs. TX rate')
+axes[1].set_ylabel('ECA delay dev. [us]')
+axes[1].set_title('ECA delay deviation vs. TX rate')
+
+# log scale for x-axis
+axes[1].set_xscale('log')
 
 # mark the measurement points on X-axis
 axes[1].set_xticks(tx_rate)
+axes[1].set_xticklabels([f'{x:.0f}' for x in tx_rate])
 axes[1].tick_params(axis='x', which='major', length=7, width=1.5)
 
 # inverted axis
 axes[1].xaxis.set_inverted(True)
-
-# log scale for y-axis
-axes[1].set_yscale('log')
 
 axes[1].grid(True, axis='x', linestyle=':', alpha=0.5)
 axes[1].legend()
