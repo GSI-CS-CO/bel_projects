@@ -15,19 +15,20 @@ with open(filename, "r", newline="") as file:
     ]
 
 # Extract data
-tx_rate = np.array([float(x) for x in data[0][1:]])
+tx_rate_hz = np.array([float(x) for x in data[0][1:]])
+tx_rate = np.array([float(x) for x in data[1][1:]])
 
 # DM BC = 0 KHz
-rx_min_0 = np.array([float(x) for x in data[1][1:]])
-rx_max_0 = np.array([float(x) for x in data[2][1:]])
-eca_min_0 = np.array([float(x) for x in data[3][1:]])
-eca_max_0 = np.array([float(x) for x in data[4][1:]])
+rx_min_0 = np.array([float(x) for x in data[2][1:]])
+rx_max_0 = np.array([float(x) for x in data[3][1:]])
+eca_min_0 = np.array([float(x) for x in data[4][1:]])
+eca_max_0 = np.array([float(x) for x in data[5][1:]])
 
 # DM BC = 3,3 KHz
-rx_min_3 = np.array([float(x) for x in data[5][1:]])
-rx_max_3 = np.array([float(x) for x in data[6][1:]])
-eca_min_3 = np.array([float(x) for x in data[7][1:]])
-eca_max_3 = np.array([float(x) for x in data[8][1:]])
+rx_min_3 = np.array([float(x) for x in data[6][1:]])
+rx_max_3 = np.array([float(x) for x in data[7][1:]])
+eca_min_3 = np.array([float(x) for x in data[8][1:]])
+eca_max_3 = np.array([float(x) for x in data[9][1:]])
 
 
 # Calculate mean values and asymmetric error bars
@@ -82,6 +83,21 @@ def add_min_max_labels(ax, x, reference, min_values, max_values,
             color=color
         )
 
+# Add the additional annotations to x-axis
+def add_second_xaxis_labels(ax, tx_rate, tx_rate_hz, offset=-25):
+
+    for x, hz in zip(tx_rate, tx_rate_hz):
+        ax.annotate(
+            f'({hz:g})',
+            xy=(x, 0),
+            xycoords=('data', 'axes fraction'),
+            xytext=(0, offset),
+            textcoords='offset points',
+            ha='center',
+            va='top',
+            fontsize=8,
+            annotation_clip=False
+        )
 
 # Calculate mean values and error bars
 rx_mean_0, rx_err_0 = calculate_errors(tx_rate, rx_min_0, rx_max_0)
@@ -127,8 +143,8 @@ add_min_max_labels(
     axes[0], tx_rate, tx_rate, rx_min_3, rx_max_3, color_3, x_offset=12
 )
 
-axes[0].set_xlabel('TX rate [us]')
-axes[0].set_ylabel('RX rate dev. [us]')
+axes[0].set_xlabel('TX rate, us (Hz)', labelpad=20)
+axes[0].set_ylabel('RX rate dev., us')
 axes[0].set_title('RX rate deviation vs. TX rate')
 
 # log scale for x-axis
@@ -173,9 +189,9 @@ add_min_max_labels(
     axes[1], tx_rate, 0, eca_min_3, eca_max_3, color_3, x_offset=12
 )
 
-axes[1].set_xlabel('TX rate [us]')
-axes[1].set_ylabel('ECA delay dev. [us]')
-axes[1].set_title('ECA delay deviation vs. TX rate')
+axes[1].set_xlabel('TX rate, us (Hz)', labelpad=20)
+axes[1].set_ylabel('ECA delay, us')
+axes[1].set_title('ECA delay vs. TX rate')
 
 # log scale for x-axis
 axes[1].set_xscale('log')
@@ -191,6 +207,9 @@ axes[1].xaxis.set_inverted(True)
 axes[1].grid(True, axis='x', linestyle=':', alpha=0.5)
 axes[1].legend()
 
+# add 2nd label
+add_second_xaxis_labels(axes[0], tx_rate, tx_rate_hz)
+add_second_xaxis_labels(axes[1], tx_rate, tx_rate_hz)
 
 # Save and display
 plt.tight_layout()
