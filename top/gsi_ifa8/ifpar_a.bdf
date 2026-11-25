@@ -5190,8 +5190,8 @@ applicable agreement for further details.
 		(type "PARAMETER_UNSIGNED_BIN")	)
 	(parameter
 		"ifa_vers"
-		"00011100"
-		"0x1c"
+		"00011110"
+		"0x1e"
 		(type "PARAMETER_UNSIGNED_BIN")	)
 	(drawing
 		(rectangle (rect 16 16 240 480))
