@@ -292,7 +292,7 @@ measure_nw_perf() {
 
     eca_delay=$(run_remote $rxscu "source setup_local.sh && result_eca_delay \$rx_node_dev")
     array_eca_delay=($eca_delay) # convert to array
-    max_eca_delay="${array_eca_delay[2]}" # return the ECA delay
+    max_eca_dly="${array_eca_delay[2]}" # return the ECA delay
 }
 
 measure_ttl() {
