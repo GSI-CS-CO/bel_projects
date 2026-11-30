@@ -1131,6 +1131,13 @@ void dev_sio_handler(int id) {
 
 }
 
+/* time when dev_bus_handler first saw the next DEVBUS message while it was still busy with
+ * the DAQ reads (states 4/5) of the previous serve; 0 = none seen. The SIO has 4 dev_sio_handler
+ * tasks, so the 200 us wait of the next serve overlaps the end of the previous one there. The
+ * MIL extension has only this one task: without this, the wait starts only after the DAQ reads
+ * and with 6 IFAs at 2 ms the serves drift by 50..90 us per set until a set underflows. */
+static uint64_t devbus_next_msg_seen = 0;
+
 /**
  * @brief has only one instance
  * persistent data is stored in a global structure
@@ -1154,7 +1161,12 @@ void dev_bus_handler(int id) {
       else
         m = remove_msg(&msg_buf[0], DEVBUS);
 
-      task_ptr[id].timestamp1 = getSysTime();
+      /* start the 200 us wait from when the message was first seen, not from now */
+      if (devbus_next_msg_seen != 0)
+        task_ptr[id].timestamp1 = devbus_next_msg_seen;
+      else
+        task_ptr[id].timestamp1 = getSysTime();
+      devbus_next_msg_seen = 0;
       task_ptr[id].state = 1;
       break; //yield
 
@@ -1233,6 +1245,9 @@ void dev_bus_handler(int id) {
       break;
 
     case 4:
+      /* remember when the next serve was requested, see devbus_next_msg_seen */
+      if (devbus_next_msg_seen == 0 && has_msg(&msg_buf[0], DEVBUS))
+        devbus_next_msg_seen = getSysTime();
       /* data aquisition */
       for (i = 0; i < MAX_FG_CHANNELS; i++) {
         if (task_ptr[id].irq_data[i] & (DEV_STATE_IRQ | DEV_DRQ)) { // any irq pending?
@@ -1248,6 +1263,9 @@ void dev_bus_handler(int id) {
       break;
 
     case 5:
+      /* remember when the next serve was requested, see devbus_next_msg_seen */
+      if (devbus_next_msg_seen == 0 && has_msg(&msg_buf[0], DEVBUS))
+        devbus_next_msg_seen = getSysTime();
       /* if timeout reached, proceed with next task */
       if (task_ptr[id].task_timeout_cnt > TASK_TIMEOUT) {
         task_ptr[id].i++;
