@@ -56,7 +56,7 @@ entity pexarria10 is
     -----------------------------------------------------------------------
     -- Misc.
     -----------------------------------------------------------------------
-    nres_out_o   : out std_logic; -- Reset MAX10
+    nres_out_o   : out std_logic; -- Reset to AVR (nFPGA_RES_OUT), active low
     a_nsys_reset : in  std_logic; -- Reset
 
     -----------------------------------------------------------------------
@@ -191,6 +191,7 @@ architecture rtl of pexarria10 is
   signal s_clk_125m_pllref_i    : std_logic;
   signal s_clk_125m_local_i     : std_logic;
   signal s_clk_sfp_i            : std_logic;
+  signal s_rstn_wr_ref          : std_logic;
   signal s_stub_pll_reset       : std_logic;
   signal s_stub_pll_locked      : std_logic;
   signal s_stub_pll_locked_prev : std_logic;
@@ -281,6 +282,7 @@ begin
       core_clk_20m_vcxo_i      => clk_20m_vcxo_i,
       core_clk_125m_pllref_i   => clk_125m_tcb_pllref_i,
       core_clk_125m_local_i    => clk_125m_tcb_local_i,
+      core_rstn_wr_ref_o       => s_rstn_wr_ref,
       core_clk_125m_sfpref_i   => clk_125m_tcb_sfpref_i,
       wr_onewire_io            => OneWire_CB,
       wr_sfp_sda_io            => sfp_mod2_io,
@@ -438,7 +440,7 @@ begin
   OneWire_aux_CB      <= 'Z'; -- Unconnected on pexarria10 (FTM10 only)
   OneWire_aux_CB_splz <= 'Z'; -- Unconnected on pexarria10 (FTM10 only)
 
-  nres_out_o <= '0';
+  nres_out_o <= s_rstn_wr_ref; -- inactive ('1') after reset, as on SCU5
 
   -- SFP rate select (rev B): keep low, translator input must not float
   sfp_rate_sel_o <= '0';

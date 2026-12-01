@@ -61,7 +61,7 @@ entity ftm10 is
     -----------------------------------------------------------------------
     -- Misc.
     -----------------------------------------------------------------------
-    nres_out_o   : out std_logic; -- Reset MAX10
+    nres_out_o   : out std_logic; -- Reset to AVR (nFPGA_RES_OUT), active low
     a_nsys_reset : in  std_logic; -- Reset
 
     -----------------------------------------------------------------------
@@ -191,6 +191,7 @@ architecture rtl of ftm10 is
   signal s_clk_125m_pllref_i    : std_logic;
   signal s_clk_125m_local_i     : std_logic;
   signal s_clk_sfp_i            : std_logic;
+  signal s_rstn_wr_ref          : std_logic;
   signal s_stub_pll_reset       : std_logic;
   signal s_stub_pll_locked      : std_logic;
   signal s_stub_pll_locked_prev : std_logic;
@@ -284,6 +285,7 @@ begin
       aux_clk_125m_pllref_i   => clk_125m_tcb_pllref_i,
       aux_clk_125m_sfpref_i   => clk_125m_tcb_pllref_i,
       core_clk_125m_local_i   => clk_125m_tcb_local_i,
+      core_rstn_wr_ref_o      => s_rstn_wr_ref,
       wr_dac_sclk_o           => wr_dac_sclk_o,
       wr_dac_din_o            => wr_dac_din_o,
       wr_ndac_cs_o            => wr_ndac_cs_o,
@@ -439,7 +441,7 @@ begin
   OneWire_CB_splz     <= '1'; -- Strong Pull-Up disabled
   OneWire_aux_CB_splz <= '1'; -- Strong Pull-Up disabled
 
-  nres_out_o <= '0';
+  nres_out_o <= s_rstn_wr_ref; -- inactive ('1') after reset, as on SCU5
 
   -- SFP rate select (rev B): keep low, translator inputs must not float
   sfp_rate_sel_o     <= '0';
