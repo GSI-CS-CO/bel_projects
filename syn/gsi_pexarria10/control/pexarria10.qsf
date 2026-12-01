@@ -135,6 +135,7 @@ set_global_assignment -name EDA_OUTPUT_DATA_FORMAT NONE -section_id eda_simulati
 set_global_assignment -name EDA_SIMULATION_TOOL "<None>"
 set_global_assignment -name ENABLE_BOOT_SEL_PIN ON
 set_global_assignment -name ENABLE_CONFIGURATION_PINS ON
+set_global_assignment -name ENABLE_INIT_DONE_OUTPUT ON
 set_global_assignment -name ENABLE_NCE_PIN ON
 set_global_assignment -name ENABLE_SIGNALTAP OFF
 set_global_assignment -name ERROR_CHECK_FREQUENCY_DIVISOR 2
