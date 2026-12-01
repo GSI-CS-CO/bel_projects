@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, Micheal Reese, Mathias Kreider GSI-Darmstadt
- *  version : 27-nov-2026
+ *  version : 01-dec-2026
  *
  *  firmware required for the White Rabbit -> MIL Gateways
  *  
@@ -710,6 +710,14 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
       
        // protect from nonsense hi-frequency bursts
       if (sendDeadline < previous_time + WRMIL_MILSEND_MININTERVAL) {
+
+        /* debug code
+        int32_t itmp, itmp2;
+        itmp  =  previous_time + WRMIL_MILSEND_MININTERVAL - sendDeadline;
+        itmp2 =  previous_time - sendDeadline;
+        pp_printf("itmp %d, MININTERVAL %d, diff-prev %d, evt %d, sid %d\n", itmp, WRMIL_MILSEND_MININTERVAL, itmp2, recEvtNo, recSid);
+        */
+        
         sendDeadline = previous_time + WRMIL_MILSEND_MININTERVAL;
         nEvtsBurst++;
       } // if sendDeadline
