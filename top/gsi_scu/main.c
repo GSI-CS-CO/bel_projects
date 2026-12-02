@@ -304,7 +304,7 @@ inline void send_fg_param(int slot, int fg_base, unsigned short cntrl_reg, signe
  *  @param fg_base base address of the function generator macro
  *  @param irq_act_reg state of the irq act register, saves a read access
  */
-inline void handle(int slot, unsigned fg_base, short irq_act_reg, signed int* setvalue) {
+__attribute__((noinline)) void handle(int slot, unsigned fg_base, short irq_act_reg, signed int* setvalue) {
     unsigned short cntrl_reg = 0;
     int status;
     int channel;
@@ -891,7 +891,12 @@ typedef struct {
   signed int setvalue[MAX_FG_CHANNELS];     /* setvalue from the tuple sent */
   uint64_t daq_timestamp[MAX_FG_CHANNELS];  /* timestamp of daq sampling */
   void (*func)(int);                        /* pointer to the function of the task */
+  int recheck;                              /* 1: serve was started by the drq re-check, not by a message */
+  int empty_cnt;                            /* consecutive serves without a pending irq */
 }TaskType;
+
+#define RECHECK_MAX_EMPTY 3                 /* give up if the drq line stays active, but no ifa reports an irq */
+#define IRQ_ACT_INVALID   0xfc00            /* bits 15..10 of irq_act are 0, set in the markers of failed reads */
 
 /* task configuration table */
 static TaskType tasks[] = {
@@ -959,6 +964,31 @@ void scu_bus_handler(int id) {
   return;
 }
 
+/** @brief is another dev_sio task or a queued message already taking care of this sio?
+ *  @param id task id of the caller
+ */
+static int sio_served_elsewhere(int id) {
+  int t;
+  ring_pos_t pos;
+  TaskType *task_ptr = tsk_getConfig();
+  int slave_nr = task_ptr[id].slave_nr;
+
+  for (t = 0; t < tsk_getNumTasks(); t++)
+    if (t != id && task_ptr[t].func == dev_sio_handler && task_ptr[t].state != 0 && task_ptr[t].slave_nr == slave_nr)
+      return 1;
+  for (pos = msg_buf[DEVSIO].ring_tail; pos != msg_buf[DEVSIO].ring_head; pos = (pos + 1) % RING_SIZE)
+    if (msg_buf[DEVSIO].ring_data[pos].msg + 1 == slave_nr)
+      return 1;
+  return 0;
+}
+
+/** @brief is the debounced data request line of the sio active? */
+static int sio_drq_active(int slave_nr) {
+  unsigned short mil_status = 0;
+  scub_status_mil(scub_base, slave_nr, &mil_status);
+  return mil_status & MIL_DATA_REQ_INTR;
+}
+
 /**
  * @brief can have multiple instances, one for each active sio card controlling a dev bus
  * persistent data, like the state or the sio slave_nr, is stored in a global structure
@@ -967,7 +997,8 @@ void scu_bus_handler(int id) {
 void dev_sio_handler(int id) {
   int i;
   int slot, dev;
-  int status;
+  int status = OKAY;
+  int served;
   short data_aquisition;
   struct msi m;
   struct daq d;
@@ -984,6 +1015,8 @@ void dev_sio_handler(int id) {
 
       task_ptr[id].slave_nr = m.msg + 1;
       task_ptr[id].timestamp1 = getSysTime();
+      task_ptr[id].recheck = 0;
+      task_ptr[id].empty_cnt = 0;
       task_ptr[id].state = 1;
       break; //yield
 
@@ -991,7 +1024,11 @@ void dev_sio_handler(int id) {
       // wait for 200 us
       if (getSysTime() < (task_ptr[id].timestamp1 + INTERVAL_200US))
         break; //yield
-      else {
+      else if (task_ptr[id].recheck && (sio_served_elsewhere(id) || !sio_drq_active(task_ptr[id].slave_nr))) {
+        // the request came with its own message or is gone, avoid a double serve
+        task_ptr[id].state = 0;
+        break;
+      } else {
         /* poll all pending regs on the dev bus; non blocking read operation */
         for (i = 0; i < MAX_FG_CHANNELS; i++) {
             slot = fg_macros[fg_regs[i].macro_number] >> 24;
@@ -1048,15 +1085,19 @@ void dev_sio_handler(int id) {
 
     case 3:
       /* handle irqs for ifas with active pending regs; non blocking write */
+      served = 0;
       for (i = 0; i < MAX_FG_CHANNELS; i++) {
         if (task_ptr[id].irq_data[i] & (DEV_STATE_IRQ | DEV_DRQ)) { // any irq pending?
           slot = fg_macros[fg_regs[i].macro_number] >> 24;
           dev = (fg_macros[fg_regs[i].macro_number] & 0x00ff0000) >> 16;
           handle(slot, dev, task_ptr[id].irq_data[i], &(task_ptr[id].setvalue[i]));
+          if (!(task_ptr[id].irq_data[i] & IRQ_ACT_INVALID))
+            served = 1;
           //clear irq pending and end block transfer
           if ((status = scub_write_mil(scub_base, task_ptr[id].slave_nr, 0, FC_IRQ_ACT_WR | dev)) != OKAY) dev_failure(status, 22, "dev_sio end handle");
         }
       }
+      task_ptr[id].empty_cnt = served ? 0 : task_ptr[id].empty_cnt + 1;
       task_ptr[id].state = 4;
       break;
 
@@ -1118,9 +1159,24 @@ void dev_sio_handler(int id) {
       } else {
         task_ptr[id].i = 0; // start next time from 0
         task_ptr[id].task_timeout_cnt = 0;
-        task_ptr[id].state = 0;
+        task_ptr[id].state = 6;
         break;
       }
+
+    case 6:
+      /* The irq of the drq line is edge triggered. An ifa that requested during this serve, while
+       * another ifa kept the line active, gives no new edge: serve again if the line is still active.
+       * If another task or message is on this sio, that one does the re-check. */
+      if (task_ptr[id].empty_cnt < RECHECK_MAX_EMPTY && !sio_served_elsewhere(id)
+          && sio_drq_active(task_ptr[id].slave_nr)) {
+        task_ptr[id].timestamp1 = getSysTime();
+        task_ptr[id].recheck = 1;
+        task_ptr[id].state = 1;
+      } else {
+        task_ptr[id].state = 0;
+      }
+      break;
+
     default:
       mprintf("unknown state of dev bus handler!\n");
       task_ptr[id].state = 0;
@@ -1138,6 +1194,13 @@ void dev_sio_handler(int id) {
  * and with 6 IFAs at 2 ms the serves drift by 50..90 us per set until a set underflows. */
 static uint64_t devbus_next_msg_seen = 0;
 
+/** @brief is the debounced data request line of the mil extension active? */
+static int devbus_drq_active(void) {
+  unsigned short mil_status = 0;
+  status_mil(scu_mil_base, &mil_status);
+  return mil_status & MIL_DATA_REQ_INTR;
+}
+
 /**
  * @brief has only one instance
  * persistent data is stored in a global structure
@@ -1146,7 +1209,8 @@ static uint64_t devbus_next_msg_seen = 0;
 void dev_bus_handler(int id) {
   int i;
   int slot, dev;
-  int status;
+  int status = OKAY;
+  int served;
   short data_aquisition;
   struct msi m;
   struct daq d;
@@ -1167,6 +1231,8 @@ void dev_bus_handler(int id) {
       else
         task_ptr[id].timestamp1 = getSysTime();
       devbus_next_msg_seen = 0;
+      task_ptr[id].recheck = 0;
+      task_ptr[id].empty_cnt = 0;
       task_ptr[id].state = 1;
       break; //yield
 
@@ -1174,7 +1240,15 @@ void dev_bus_handler(int id) {
       // wait for 200us
       if (getSysTime() < (task_ptr[id].timestamp1 + INTERVAL_200US))
         break; //yield
-      else {
+      else if (task_ptr[id].recheck && has_msg(&msg_buf[0], DEVBUS)) {
+        // the request came with its own message, take that one; the wait is already over
+        devbus_next_msg_seen = task_ptr[id].timestamp1;
+        task_ptr[id].state = 0;
+        break;
+      } else if (task_ptr[id].recheck && !devbus_drq_active()) {
+        task_ptr[id].state = 0;
+        break;
+      } else {
 
         /* poll all pending regs on the dev bus; non blocking read operation */
         for (i = 0; i < MAX_FG_CHANNELS; i++) {
@@ -1232,15 +1306,19 @@ void dev_bus_handler(int id) {
 
     case 3:
       /* handle irqs for ifas with active pending regs; non blocking write */
+      served = 0;
       for (i = 0; i < MAX_FG_CHANNELS; i++) {
         if (task_ptr[id].irq_data[i] & (DEV_STATE_IRQ | DEV_DRQ)) { // any irq pending?
           slot = fg_macros[fg_regs[i].macro_number] >> 24;
           dev = (fg_macros[fg_regs[i].macro_number] & 0x00ff0000) >> 16;
           handle(slot, dev, task_ptr[id].irq_data[i], &(task_ptr[id].setvalue[i]));
+          if (!(task_ptr[id].irq_data[i] & IRQ_ACT_INVALID))
+            served = 1;
           //clear irq pending and end block transfer
           if ((status = write_mil(scu_mil_base, 0, FC_IRQ_ACT_WR | dev)) != OKAY) dev_failure(status, 22, "");
         }
       }
+      task_ptr[id].empty_cnt = served ? 0 : task_ptr[id].empty_cnt + 1;
       task_ptr[id].state = 4;
       break;
 
@@ -1307,9 +1385,24 @@ void dev_bus_handler(int id) {
       } else {
         task_ptr[id].i = 0; // start next time from 0
         task_ptr[id].task_timeout_cnt = 0;
-        task_ptr[id].state = 0;
+        task_ptr[id].state = 6;
         break;
       }
+
+    case 6:
+      /* The irq of the drq line is edge triggered. An ifa that requested during this serve, while
+       * another ifa kept the line active, gives no new edge: serve again if the line is still active.
+       * If a message is queued, it starts the next serve anyway. */
+      if (task_ptr[id].empty_cnt < RECHECK_MAX_EMPTY && !has_msg(&msg_buf[0], DEVBUS)
+          && devbus_drq_active()) {
+        task_ptr[id].timestamp1 = getSysTime();
+        task_ptr[id].recheck = 1;
+        task_ptr[id].state = 1;
+      } else {
+        task_ptr[id].state = 0;
+      }
+      break;
+
     default:
       mprintf("unknown state of dev bus handler!\n");
       task_ptr[id].state = 0;
