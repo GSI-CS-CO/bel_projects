@@ -11,7 +11,7 @@ entity fg_quad_ifa is
   generic (
     clk_in_hz:            integer := 50_000_000;        -- 50Mhz
     diag_on_is_1:         integer range 0 to 1 := 0;    -- if 1 then diagnosic information is generated during compilation
-    fw_version:           integer range 0 to 65535 := 5
+    fw_version:           integer range 0 to 65535 := 6
     );
   port (
     -- ifa interface
@@ -553,7 +553,13 @@ begin
     elsif rd_fw_version = '1' then
       Rd_Port <= std_logic_vector(to_unsigned(fw_version, 16));
     elsif rd_irq_act = '1' then
-      Rd_Port <= irq_act_reg;
+      -- The encoder loads Rd_Port on every clock of the read strobe and sends the
+      -- last value. Freeze the irq bits on the first clock, the same clock irq_rep
+      -- latches them: the reply then holds exactly the bits the next 0x21 clears.
+      -- An irq later in the strobe stays pending and is reported by the next read.
+      if rd_irq_act_d = '0' then
+        Rd_Port <= irq_act_reg;
+      end if;
     elsif rd_stat_buffer = '1' then
       Rd_Port <= stat_buffered_value;
     elsif rd_stat_min = '1' then
