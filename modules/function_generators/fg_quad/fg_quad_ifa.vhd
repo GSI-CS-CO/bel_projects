@@ -11,7 +11,7 @@ entity fg_quad_ifa is
   generic (
     clk_in_hz:            integer := 50_000_000;        -- 50Mhz
     diag_on_is_1:         integer range 0 to 1 := 0;    -- if 1 then diagnosic information is generated during compilation
-    fw_version:           integer range 0 to 65535 := 4
+    fw_version:           integer range 0 to 65535 := 5
     );
   port (
     -- ifa interface
@@ -100,6 +100,10 @@ architecture fg_quad_scu_bus_arch of fg_quad_ifa is
   signal  rd_stat_min:      std_logic;
   signal  rd_stat_max:      std_logic;
   signal  rd_stat_avg:      std_logic;
+  signal  rd_irq_act_d:     std_logic;
+  signal  wr_irq_act_d:     std_logic;
+  signal  irq_rep:          std_logic_vector(1 downto 0); -- irq bits reported by the last 0xA7 read
+  signal  irq_rep_valid:    std_logic;                    -- '1' = 0xA7 read since the last 0x21 clear
 
 
   signal  fg_is_running:    std_logic;
@@ -420,7 +424,13 @@ begin
     shift_reg       <= (others => '0');
     start_value_reg <= (others => '0');
     irq_act_reg     <= (others => '0');
+    irq_rep         <= (others => '0');
+    irq_rep_valid   <= '0';
+    rd_irq_act_d    <= '0';
+    wr_irq_act_d    <= '0';
   elsif rising_edge(clk) then
+    rd_irq_act_d <= rd_irq_act;
+    wr_irq_act_d <= wr_irq_act;
     if fg_cntrl_reg(0) = '1' then
       fg_cntrl_reg    <= (others => '0');
       coeff_a_reg     <= (others => '0');
@@ -428,6 +438,8 @@ begin
       shift_reg       <= (others => '0');
       start_value_reg <= (others => '0');
       irq_act_reg     <= (others => '0');
+      irq_rep         <= (others => '0');
+      irq_rep_valid   <= '0';
     else
 
       if wr_fg_cntrl = '1' or blk_cntrl_wr = '1' then
@@ -458,10 +470,33 @@ begin
         fg_cntrl_reg(1) <= '0';
       end if;
 
-      -- clear the pending irqs, a new irq in the same cycle wins
-      if wr_irq_act = '1' then
-        irq_act_reg(1 downto 0) <= "00";
+      -- The firmware reads the pending irqs (0xA7) and clears them later with 0x21.
+      -- An irq raised between the read and the clear (e.g. the stop irq after the
+      -- last refill) must survive the clear, otherwise the firmware never sees it.
+      -- So 0x21 clears only the bits the last 0xA7 read has reported. A clear
+      -- without a read before clears all bits (old behaviour).
+      -- rd_irq_act and wr_irq_act follow fc_str for several us: act on the first clock.
+      if rd_irq_act = '1' and rd_irq_act_d = '0' then
+        irq_rep       <= irq_act_reg(1 downto 0);
+        irq_rep_valid <= '1';
       end if;
+      if wr_irq_act = '1' and wr_irq_act_d = '0' then
+        if irq_rep_valid = '1' then
+          irq_act_reg(1 downto 0) <= irq_act_reg(1 downto 0) and not irq_rep;
+        else
+          irq_act_reg(1 downto 0) <= "00";
+        end if;
+        irq_rep_valid <= '0';
+      end if;
+      -- An irq after the read is not reported, even if its bit was already set
+      -- (start irq read, then stop irq before the clear: both are bit 1).
+      if dreq = '1' then
+        irq_rep(0) <= '0';
+      end if;
+      if state_change_irq = '1' then
+        irq_rep(1) <= '0';
+      end if;
+      -- a new irq in the same cycle as the clear wins
       if dreq = '1' then
         irq_act_reg(0) <= '1';
       end if;
