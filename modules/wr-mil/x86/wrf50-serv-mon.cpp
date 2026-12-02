@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, GSI-Darmstadt
- *  version : 03-jul-2026
+ *  version : 25-nov-2026
  *
  * monitors UNILAC 50 Hz synchronization
  *
@@ -34,7 +34,7 @@
  * For all questions and ideas contact: d.beck@gsi.de
  * Last update: 15-April-2019
  *********************************************************************************************/
-#define WRF50_SERV_MON_VERSION 0x000202
+#define WRF50_SERV_MON_VERSION 0x000203
 
 #define __STDC_FORMAT_MACROS
 #define __STDC_CONSTANT_MACROS
@@ -205,6 +205,7 @@ void iLimit_print(iLimit_t *limit, uint64_t sysTime)
     // possibly reset limit counter
     if (limit->printN >= limit->printMaxN) if ((sysTime - limit->printT0)   > limit->printInterval) {limit->printT0 = 0; limit->printN = 1;}
     if (limit->printN <  limit->printMaxN) (limit->print_user_routine)((double)(limit->value));
+    limit->flag = 0;                                         // report each occurence only once
   } // if limit flag
 } // iLimit_print
 
@@ -510,10 +511,6 @@ int main(int argc, char** argv)
       case 'd' :
         // chk, keep for compatibility reasons, remove at some time
         break;
-#ifdef USEMASP
-        maspNomen = std::string("U_WRF50_SYNC");    break;
-#endif
-        break;
       case 'h':
         help();
         return 0;
@@ -523,6 +520,10 @@ int main(int argc, char** argv)
         return 1;
     } // switch opt
   }   // while opt
+
+#ifdef USEMASP
+  maspNomen = std::string("U_WRF50_SYNC");
+#endif
 
   if (optind >= argc) {
     std::cerr << program << ": expecting one non-optional arguments: <device name>" << std::endl;
@@ -548,7 +549,7 @@ int main(int argc, char** argv)
   gethostname(disHostname, 32);
   sprintf(domainName,"%s", "pzu_f50");
   
-  if (optind+1 < argc) sprintf(prefix, "wrmil_%s_%s-mon", argv[++optind], domainName);
+  if (optind+1 < argc) snprintf(prefix, sizeof(prefix), "wrmil_%s_%s-mon", argv[++optind], domainName);
   else                 sprintf(prefix, "wrmil_%s-mon", domainName);
 
   // start server
@@ -638,7 +639,7 @@ int main(int argc, char** argv)
     uint64_t      t_new, t_old;
     uint32_t      tmp32a, tmp32b, tmp32c;
     int32_t       stmp32a, stmp32b, stmp32c, stmp32d, stmp32e, stmp32f, stmp32g, stmp32h, stmp32i;
-    uint32_t      fwTMainsAct, fwState, fwVersion, fwLockState, fwNLocked, fwNCycles, fwNSent, fwMode;
+    uint32_t      fwTMainsAct, fwState, fwVersion, gwVersion, fwLockState, fwNLocked, fwNCycles, fwNSent, fwMode;
     uint64_t      fwStatus, fwLockDate;
     comlib_diag_t tmpDiagData;
     int           nUpdate = 0;
@@ -658,7 +659,7 @@ int main(int argc, char** argv)
       if (((t_new - t_old) / one_ms_ns) > UPDATE_TIME_MS) {
         // update firmware data
         wrmil_common_read(ebDevice, &fwStatus, &fwState, &tmp32a, &tmp32b, &fwVersion, &tmp32c, 0);
-        if (comlib_readDiag2(ebDevice, &fwState, &fwVersion, &fwStatus, &tmpDiagData, 0) ==  COMMON_STATUS_OK) disDiagData = tmpDiagData;
+        if (comlib_readDiag2(ebDevice, &fwState, &fwVersion, &gwVersion, &fwStatus, &tmpDiagData, 0) ==  COMMON_STATUS_OK) disDiagData = tmpDiagData;
         wrf50_info_read(ebDevice, &offsetMains, &fwMode , &fwTMainsAct, &tmp32b, &tmp32c, &stmp32a, &stmp32b, &stmp32c, &stmp32g, &stmp32h, &stmp32i, &stmp32d, &stmp32e, &stmp32f, &fwLockState, &fwLockDate, &fwNLocked,
                         &fwNCycles, &fwNSent, 0);
         

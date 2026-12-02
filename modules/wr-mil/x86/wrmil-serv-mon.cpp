@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, GSI-Darmstadt
- *  version : 06-nov-2026
+ *  version : 25-nov-2026
  *
  * monitors WR-MIL gateway (server part)
  *
@@ -34,7 +34,7 @@
  * For all questions and ideas contact: d.beck@gsi.de
  * Last update: 15-April-2019
  *********************************************************************************************/
-#define WRMIL_SERV_MON_VERSION 0x000204
+#define WRMIL_SERV_MON_VERSION 0x000203
 
 #define __STDC_FORMAT_MACROS
 #define __STDC_CONSTANT_MACROS
@@ -230,7 +230,7 @@ static void timingMessage(uint64_t evtId, uint64_t param, saftlib::Time deadline
   // check ranges
   if (mFid != FID)                        return;  // unexpected format of timing message
   if (tag   > tagStop)                    return;  // illegal tag
-  if ((modeCompare == 2) && ((mEvtNo >= 0x0e0) && (mEvtNo <= 0x0e4))) return; // exclude UTC telegrams
+  if ((modeCompare == 3) && ((mEvtNo >= 0x0e0) && (mEvtNo <= 0x0e4))) return; // exclude UTC telegrams
   //printf("tag %d\n", tag);
 
   
@@ -418,6 +418,7 @@ int main(int argc, char** argv)
   uint64_t actStatusArray = 0x0;               // actual status array of gateway
   uint32_t verLib;                             // library version
   uint32_t verFw;                              // firmware version
+  uint32_t verGw;                              // gateware version
 
   comlib_diag_t diagData;
   
@@ -455,7 +456,7 @@ int main(int argc, char** argv)
           case  9: gid = PARTIH;     sprintf(domainName, "%s", "partih_00");    break;
           case 10: gid = PZU_TK;     sprintf(domainName, "%s", "pzu_tk_00");    break;
           case 11: gid = PZU_TK;     sprintf(domainName, "%s", "pzu_tk_01");    break;
-          case 12: gid = ESR_RING;   sprintf(domainName, "%s", "esr_ring_00");  break;
+          case 12: gid = ESR_RING;   sprintf(domainName, "%s", "esr_rng_00");  break;
           default: {std::cerr << "Specify a proper number, not " << tmpi << "'%s'!" << std::endl; return 1;} break;
         } // switch tmpi
 #ifdef USEMASP
@@ -516,11 +517,13 @@ int main(int argc, char** argv)
   gethostname(disHostname, 32);
   
   if (optind+1 < argc) {
-    sprintf(environment, "%s", argv[++optind]);
+    snprintf(environment, sizeof(environment), "%s", argv[++optind]);
     sprintf(prefix, "wrmil_%s_%s-mon", environment, domainName);
   } // if optind
-  else
+  else {
+    sprintf(environment, "%s", "n/a");
     sprintf(prefix, "wrmil_%s-mon", domainName);
+  } // else optind
 
   // start dim server
   printf("%s: starting server using prefix %s\n", program, prefix);
@@ -684,7 +687,7 @@ int main(int argc, char** argv)
         // update firmware data
         //wrmil_common_read(ebDevice, &fwStatus, &fwState, &nBadStatus, &nBadState, &fwVersion, &tmp32c, 0);
 
-        comlib_readDiag2(ebDevice, &state, &verFw, &statusArray, &diagData, 0); // quick and dirty, no error checking
+        comlib_readDiag2(ebDevice, &state, &verFw, &verGw, &statusArray, &diagData, 0); // quick and dirty, no error checking
         wrmil_info_read(ebDevice, &tmp32a, &tmp32b, &tmp32c, &fwGid, &stmp32a, &tmp64a, &tmp32f, &tmp32g, &tmp32h, &fwEvtsSnd, &fwEvtsRecT, &fwEvtsRecD, &fwEvtsRecErr, &fwEvtsBurst, &tmp64b, &tmp32i, &tmp32j, 0);
         // if (fwGid != gid) statusArray |= COMMON_STATUS_OUTOFRANGE; // signal an error, buggy? better not use
         
@@ -738,6 +741,7 @@ int main(int argc, char** argv)
         char fill[LENGID+1];
         int  len;
         for (int i=0;i<LENGID;i++) fill[i] = '.';
+        fill[LENGID] = '\0';
         len = strlen(domainName);
         if (len < LENGID) sprintf(&(fill[LENGID - len]), "%s", domainName);
 

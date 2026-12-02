@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, Micheal Reese, Mathias Kreider GSI-Darmstadt
- *  version : 30-sep-2026
+ *  version : 01-dec-2026
  *
  *  firmware required for the White Rabbit -> MIL Gateways
  *  
@@ -36,7 +36,7 @@
  * For all questions and ideas contact: d.beck@gsi.de
  * Last update: 15-April-2019
  ********************************************************************************************/
-#define WRMIL_FW_VERSION         0x000202  // make this consistent with makefile
+#define WRMIL_FW_VERSION         0x000203  // make this consistent with makefile
 
 #define RESET_INHIBIT_COUNTER       10000  // count so many main ECA timemouts, prior sending fill event
 #define BLACKBOX_SCU_PLUGIN_SELECT 0x0440  // register for blackbox plugin select
@@ -269,8 +269,8 @@ void extern_clearDiag()
   offsDone         = 0x0;
   offsDoneMax      = 0x0;
   offsDoneMin      = 0xffffffff;
-  if (useBlackbox)  *(volatile uint16_t *)pMilNEvtsClear = 0xffff;
-  else              resetEventErrCntMil(pMilRec, 0);
+  if (useBlackbox)  {if (pMilNEvtsClear) *(volatile uint16_t *)pMilNEvtsClear = 0xffff;}  // pointers are only valid after 'configure'
+  else              {if (pMilRec)        resetEventErrCntMil(pMilRec, 0);}
 } // extern_clearDiag 
 
 
@@ -279,6 +279,8 @@ uint32_t configMILEvents(int enable_fifo)
 {
   uint32_t i,j;
   uint32_t fifo_mask;
+
+  if (!pMilRec) return COMMON_STATUS_ERROR;   // no MIL receiver available
 
   // initialize status and command register with initial values; disable event filtering; clear filter RAM
   if (writeCtrlStatRegEvtMil(pMilRec, 0, MIL_CTRL_STAT_ENDECODER_FPGA | MIL_CTRL_STAT_INTR_DEB_ON) != MIL_STAT_OK) return COMMON_STATUS_ERROR;
@@ -376,14 +378,12 @@ uint32_t extern_entryActionConfigured()
   } // else useBB
 
   // get address of MIL device receiving MIL telegrams; only piggy is supported
-  //  if (*pSharedSetMilMon){
-  if (1) {
-    pMilRec = fwlib_getMilPiggy();
-    if (!pMilRec) {
-      DBPRINT1("wr-mil: ERROR - can't find MIL device; receiver\n");
-      return COMMON_STATUS_OUTOFRANGE;
-    } // if !pMilRec
-
+  // the receiver is an optional feature of SCU3
+  pMilRec = fwlib_getMilPiggy();
+  if (!pMilRec) {
+    DBPRINT1("wr-mil: WARNING - can't find MIL device; receiver disabled\n");
+  } // if !pMilRec
+  else {
     // reset MIL receiver and wait
     if ((status = resetDevMil(pMilRec, 0))  != MIL_STAT_OK) {
       DBPRINT1("wr-mil: ERROR - can't reset MIL device; receiver\n");
@@ -442,6 +442,10 @@ uint32_t extern_entryActionOperation()
   mil_latency          = *pSharedSetLatency;
   mil_domain           = *pSharedSetGid;
   mil_mon              = *pSharedSetMilMon;
+  if (mil_mon && !pMilRec) {
+    DBPRINT1("wr-mil: WARNING - MIL monitoring requested, but no MIL receiver available; monitoring disabled\n");
+    mil_mon            = 0;
+  } // if mil_mon
 
   nEvtsSnd             = 0;
   nEvtsRecT            = 0;
@@ -706,6 +710,14 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
       
        // protect from nonsense hi-frequency bursts
       if (sendDeadline < previous_time + WRMIL_MILSEND_MININTERVAL) {
+
+        /* debug code
+        int32_t itmp, itmp2;
+        itmp  =  previous_time + WRMIL_MILSEND_MININTERVAL - sendDeadline;
+        itmp2 =  previous_time - sendDeadline;
+        pp_printf("itmp %d, MININTERVAL %d, diff-prev %d, evt %d, sid %d\n", itmp, WRMIL_MILSEND_MININTERVAL, itmp2, recEvtNo, recSid);
+        */
+        
         sendDeadline = previous_time + WRMIL_MILSEND_MININTERVAL;
         nEvtsBurst++;
       } // if sendDeadline
@@ -737,9 +749,9 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
       if (recEvtNo == utc_trigger) {
         // send EVT_UTC_1/2/3/4/5 telegrams
         make_mil_timestamp(sendDeadline, evt_utc, utc_offset);
-        sendDeadline += trig_utc_delay * one_us_ns;
         for (i=0; i<WRMIL_N_UTC_EVTS; i++){
-          sendDeadline += utc_utc_delay * one_us_ns;
+          if (i==0) sendDeadline += trig_utc_delay * one_us_ns;  // delay after utc_trigger
+          else      sendDeadline += utc_utc_delay  * one_us_ns;  // delay between UTC telegrams
           prepMilTelegramEca(evt_utc[i], &sendEvtId, &sendParam);
           // nicer evtId for debugging only
           sendEvtId &= 0xffff000fffffffff;
@@ -747,6 +759,7 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
           fwlib_ecaWriteTM(sendDeadline, sendEvtId, sendParam, 0x0, 1);
           nEvtsSnd++;
         } // for i        
+        previous_time = sendDeadline;                 // UTC telegrams occupy the MIL bus too; include them in the burst protection
       } // if utc_trigger
 
       // reset inhibit counter for fill events
@@ -775,7 +788,7 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
       } // if mil_mon
 
       // read number of received 'broken' MIL telegrams
-      readEventErrCntMil(pMilRec, 0, &nEvtsErr);
+      if (pMilRec) readEventErrCntMil(pMilRec, 0, &nEvtsErr);
 
       nEvtsRecT++;
       
