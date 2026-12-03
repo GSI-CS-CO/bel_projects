@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, Micheal Reese, Mathias Kreider GSI-Darmstadt
- *  version : 01-dec-2026
+ *  version : 03-dec-2026
  *
  *  firmware required for the White Rabbit -> MIL Gateways
  *  
@@ -752,6 +752,13 @@ uint32_t doActionOperation(uint64_t *tAct,                    // actual time
         for (i=0; i<WRMIL_N_UTC_EVTS; i++){
           if (i==0) sendDeadline += trig_utc_delay * one_us_ns;  // delay after utc_trigger
           else      sendDeadline += utc_utc_delay  * one_us_ns;  // delay between UTC telegrams
+
+          // burst protection
+          if (sendDeadline < previous_time + WRMIL_MILSEND_MININTERVAL) {
+            sendDeadline = previous_time + WRMIL_MILSEND_MININTERVAL;
+            nEvtsBurst++;
+          } // if sendDeadline
+          
           prepMilTelegramEca(evt_utc[i], &sendEvtId, &sendParam);
           // nicer evtId for debugging only
           sendEvtId &= 0xffff000fffffffff;

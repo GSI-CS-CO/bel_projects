@@ -3,7 +3,7 @@
  *
  *  created : 2024
  *  author  : Dietrich Beck, Michael Reese GSI-Darmstadt
- *  version : 25-nov-2026
+ *  version : 03-dec-2026
  *
  * Command-line interface for wr-mil
  *
@@ -97,7 +97,7 @@ static void help(void) {
   fprintf(stderr, "  -t <trigger>        UTC: evtNo of trigger event [0..255], default 0xf6\n"         );
   fprintf(stderr, "                      (UNILAC requires 0xff\n"                                      );
   fprintf(stderr, "  -o <offset>         UTC: offset [s]                     , default yr 2008\n"      );
-  fprintf(stderr, "  -d <delay>          UTC: delay after trigger event [us] , default 0\n"            );
+  fprintf(stderr, "  -d <delay>          UTC: delay after trigger event [us] , default 30\n"           );
   fprintf(stderr, "  -u <delay>          UTC: delay between UTC events  [us] , default 30\n"           );
   fprintf(stderr, "  -m <on>             monitoring of received MIL telegrams, default 0\n"            );
   fprintf(stderr, "                      0: no monitoring\n"                                           );
