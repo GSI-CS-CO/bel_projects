@@ -62,7 +62,7 @@ entity scu4slim_bb is
     -- SCU Bus
     -----------------------------------------------------------------------
     A_D               : inout std_logic_vector(15 downto 0);
-    A_A               : out   std_logic_vector(15 downto 0);
+    A_A               : inout std_logic_vector(15 downto 0); -- input in standalone mode when the A bus is switched to input
     A_nTiming_Cycle   : out   std_logic;
     A_nDS             : out   std_logic;
     A_nReset          : out   std_logic;
@@ -230,7 +230,8 @@ architecture rtl of scu4slim_bb is
   signal scub_A_nDS             : std_logic;
   signal scub_ntiming_cycle     : std_logic;
   signal is_rmt                 : std_logic;
-  signal A_D_mux                : std_logic_vector(15 downto 0);
+  signal a_d_oe                 : std_logic;  -- '1' => FPGA drives A_D
+  signal a_a_oe                 : std_logic;  -- '1' => FPGA drives A_A
 
   signal s_front_in             : std_logic_vector(74 downto 0);
   signal s_front_out            : std_logic_vector(74 downto 0);
@@ -477,60 +478,55 @@ begin
   -- ECA to gpio
   s_rear_in(23 downto 0) <= s_gpio_o(30 downto 7);
 
-  tri_state_a_d: process (A_D, scub_d_tri_out, A_D_mux)
-  begin
-    if (scub_d_tri_out = '1') then
-      A_D <= A_D_mux;
-    else
-      A_D <= (others => 'Z');
-    end if;
-  end process;
+  -----------------------------------------------------------------------------
+  -- SCU bus / standalone (RMT) backplane
+  -- In standalone mode the blackbox (str_backplane plugin) switches the
+  -- external drivers per bus: front_out(67) = D bus direction, front_out(68) =
+  -- A bus direction ('1' = output). The FPGA tristates of A_D and A_A follow
+  -- the same bits, so the FPGA never drives against the external drivers.
+  -----------------------------------------------------------------------------
 
-  standalone_backplane : process (is_rmt, s_lemo_io, A_D_mux, scub_A_RnW, scub_nSEL, scub_d_out, scub_a, scub_nsel_ext_data_drv, scub_d_in)
-  begin
-    if (is_rmt = '1') then
-      nSel_Ext_Data_DRV <= '0';          -- activate the drivers
+  -- output enables of the FPGA pins
+  a_d_oe <= s_front_out(67) when is_rmt = '1' else scub_d_tri_out;
+  a_a_oe <= s_front_out(68) when is_rmt = '1' else '1';
 
-      s_front_in(56)           <= serial_cb_in(0);            -- Serial_CB_In1
-      s_front_in(57)           <= serial_cb_in(1);            -- Serial_CB_In2
-      serial_cb_out(0)         <= s_front_out(58);            -- Serial_CB_Out1
-      s_front_in(58)           <= s_front_out(58);            -- feedback
-      serial_cb_out(1)         <= s_front_out(59);            -- Serial_CB_Out2
-      s_front_in(59)           <= s_front_out(59);            -- feedback
-      rear_out(0)              <= s_front_out(60);            -- Rear_Out0
-      s_front_in(60)           <= s_front_out(60);            -- feedback
-      rear_out(1)              <= s_front_out(61);            -- Rear_Out1
-      s_front_in(61)           <= s_front_out(61);            -- feedback
-      A_nDS                    <= s_front_out(62);            -- nDS
-      s_front_in(62)           <= s_front_out(62);            -- feedback
-      A_nTiming_Cycle          <= s_front_out(63);            -- nTimingCycle
-      s_front_in(63)           <= s_front_out(63);            -- feedback
-      A_RnW                    <= not s_front_out(67);        -- R/W
-      ADR_TO_SCUB              <= s_front_out(68);            -- Direction for A0 - A15
-      A_Spare                  <= s_front_out(66 downto 65);  -- Spare0, Spare1
-      s_front_in(66 downto 65) <= s_front_out(66 downto 65);  -- feedback
+  -- D0 - D15 and A0 - A15
+  A_D <= s_front_out(31 downto 16) when (is_rmt = '1' and a_d_oe = '1') else
+         scub_d_out                when (is_rmt = '0' and a_d_oe = '1') else
+         (others => 'Z');
+  A_A <= s_front_out(15 downto 0)  when (is_rmt = '1' and a_a_oe = '1') else
+         scub_a                    when (is_rmt = '0' and a_a_oe = '1') else
+         (others => 'Z');
 
-      A_nSEL(12 downto 1)      <= s_front_out(43 downto 32);  -- nBoardSel1 - nBoardSel12
-      s_front_in(43 downto 32) <= s_front_out(43 downto 32);  -- feedback
-      s_front_in(31 downto 16) <= A_D(15 downto 0);           -- D0 - D15
-      A_A(15 downto 0)         <= s_front_out(15 downto 0);   -- A0 - A15
-      s_front_in(55 downto 44) <= A_nSRQ(12 downto 1);        -- SRQ1 - SRQ12
+  scub_d_in <= A_D;
 
-    else
-      ADR_TO_SCUB       <= '1';
-      A_nTiming_Cycle   <= scub_ntiming_cycle;
-      A_RnW             <= scub_A_RnW;
-      nSel_Ext_Data_DRV <= scub_nsel_ext_data_drv;
-      A_nSEL            <= scub_nSEL;
-      A_D_mux           <= scub_d_out;
-      A_A               <= scub_a;
-      A_nDS             <= scub_A_nDS;
+  -- external driver control
+  nSel_Ext_Data_DRV <= '0'                   when is_rmt = '1' else scub_nsel_ext_data_drv; -- activate the drivers
+  A_RnW             <= not s_front_out(67)   when is_rmt = '1' else scub_A_RnW;             -- D bus direction
+  ADR_TO_SCUB       <= s_front_out(68)       when is_rmt = '1' else '1';                    -- A bus direction
 
-    end if;
+  -- control lines
+  A_nDS             <= s_front_out(62)            when is_rmt = '1' else scub_A_nDS;         -- nDS
+  A_nTiming_Cycle   <= s_front_out(63)            when is_rmt = '1' else scub_ntiming_cycle; -- nTimingCycle
+  A_nSEL            <= s_front_out(43 downto 32)  when is_rmt = '1' else scub_nSEL;          -- nBoardSel1 - nBoardSel12
 
-    scub_d_in <= A_D;
+  -- signals unused in SCU bus mode
+  serial_cb_out(0)  <= s_front_out(58)           when is_rmt = '1' else '0';  -- Serial_CB_Out1
+  serial_cb_out(1)  <= s_front_out(59)           when is_rmt = '1' else '0';  -- Serial_CB_Out2
+  rear_out(0)       <= s_front_out(60)           when is_rmt = '1' else '0';  -- Rear_Out0
+  rear_out(1)       <= s_front_out(61)           when is_rmt = '1' else '0';  -- Rear_Out1
+  A_Spare           <= s_front_out(66 downto 65) when is_rmt = '1' else "00"; -- Spare0, Spare1
 
-  end process;
+  -- blackbox inputs (pins, or feedback of outputs)
+  s_front_in(15 downto 0)  <= A_A;                        -- A0 - A15
+  s_front_in(31 downto 16) <= A_D;                        -- D0 - D15
+  s_front_in(43 downto 32) <= s_front_out(43 downto 32);  -- feedback nBoardSel1 - nBoardSel12
+  s_front_in(55 downto 44) <= A_nSRQ(12 downto 1);        -- SRQ1 - SRQ12
+  s_front_in(56)           <= serial_cb_in(0);            -- Serial_CB_In1
+  s_front_in(57)           <= serial_cb_in(1);            -- Serial_CB_In2
+  s_front_in(68 downto 58) <= s_front_out(68 downto 58);  -- feedback
+  s_front_in(72 downto 69) <= s_front_out(72 downto 69);  -- feedback, front LEMO outputs are not connected
+  s_front_in(74 downto 73) <= lemo_in;                    -- front LEMO inputs
 
   -- Extend LEMO input/outputs to LEDs at 20Hz
   lemo_leds : for i in 0 to 5 generate
