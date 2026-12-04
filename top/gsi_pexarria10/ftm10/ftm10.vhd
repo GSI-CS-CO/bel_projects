@@ -15,6 +15,7 @@ entity ftm10 is
     ------------------------------------------------------------------------
     clk_20m_vcxo_i        : in std_logic; -- 20MHz VCXO clock
     clk_20m_vcxo_alt_i    : in std_logic; -- 20MHz VCXO clock alternative
+    clk_20m_aux_vcxo_i    : in std_logic; -- 20MHz VCXO clock WR2 (rev B)
 
     clk_125m_local_i      : in std_logic; -- Local clk from 125Mhz oszillator
     clk_125m_local_alt_i  : in std_logic; -- Local clk from 125Mhz oszillator alternative
@@ -38,6 +39,10 @@ entity ftm10 is
     wr_dac_din_o  : out std_logic;
     wr_ndac_cs_o  : out std_logic_vector(2 downto 1);
 
+    wr_aux_dac_sclk_o : out std_logic; -- WR2 DACs (rev B)
+    wr_aux_dac_din_o  : out std_logic;
+    wr_aux_ndac_cs_o  : out std_logic_vector(2 downto 1);
+
     -----------------------------------------------------------------------
     -- SPI Flash User Mode
     -----------------------------------------------------------------------
@@ -56,7 +61,7 @@ entity ftm10 is
     -----------------------------------------------------------------------
     -- Misc.
     -----------------------------------------------------------------------
-    nres_out_o   : out std_logic; -- Reset MAX10
+    nres_out_o   : out std_logic; -- Reset to AVR (nFPGA_RES_OUT), active low
     a_nsys_reset : in  std_logic; -- Reset
 
     -----------------------------------------------------------------------
@@ -114,6 +119,7 @@ entity ftm10 is
     sfp_mod0_i         : in    std_logic;
     sfp_mod1_io        : inout std_logic;
     sfp_mod2_io        : inout std_logic;
+    sfp_rate_sel_o     : out   std_logic; -- rev B
 
     -----------------------------------------------------------------------
     -- SFP (auxiliary - only used on ftm10)
@@ -126,6 +132,7 @@ entity ftm10 is
     sfp_aux_mod0_i       : in    std_logic;
     sfp_aux_mod1_io      : inout std_logic;
     sfp_aux_mod2_io      : inout std_logic;
+    sfp_aux_rate_sel_o   : out   std_logic; -- rev B
 
     -----------------------------------------------------------------------
     -- USBC no USB functionality only LVDS signals
@@ -184,6 +191,7 @@ architecture rtl of ftm10 is
   signal s_clk_125m_pllref_i    : std_logic;
   signal s_clk_125m_local_i     : std_logic;
   signal s_clk_sfp_i            : std_logic;
+  signal s_rstn_wr_ref          : std_logic;
   signal s_stub_pll_reset       : std_logic;
   signal s_stub_pll_locked      : std_logic;
   signal s_stub_pll_locked_prev : std_logic;
@@ -271,15 +279,19 @@ begin
     )
     port map(
       core_clk_20m_vcxo_i     => clk_20m_vcxo_i,
-      aux_clk_20m_vcxo_i      => clk_20m_vcxo_i,
+      aux_clk_20m_vcxo_i      => clk_20m_aux_vcxo_i,
       core_clk_125m_pllref_i  => clk_125m_tcb_pllref_i,
       core_clk_125m_sfpref_i  => clk_125m_tcb_pllref_i,
       aux_clk_125m_pllref_i   => clk_125m_tcb_pllref_i,
       aux_clk_125m_sfpref_i   => clk_125m_tcb_pllref_i,
       core_clk_125m_local_i   => clk_125m_tcb_local_i,
+      core_rstn_wr_ref_o      => s_rstn_wr_ref,
       wr_dac_sclk_o           => wr_dac_sclk_o,
       wr_dac_din_o            => wr_dac_din_o,
       wr_ndac_cs_o            => wr_ndac_cs_o,
+      wr_aux_dac_sclk_o       => wr_aux_dac_sclk_o,
+      wr_aux_dac_din_o        => wr_aux_dac_din_o,
+      wr_aux_ndac_cs_o        => wr_aux_ndac_cs_o,
       wr_onewire_io           => OneWire_CB,
       wr_aux_onewire_io       => OneWire_aux_CB,
       wr_sfp_sda_io           => sfp_mod2_io,
@@ -312,6 +324,10 @@ begin
       lvds_n_i                => s_lvds_n_i,
       lvds_p_o                => s_lvds_p_o,
       lvds_n_o                => s_lvds_n_o,
+      lvds_oen_o(4 downto 0)   => usbc_tx1_en,
+      lvds_oen_o(9 downto 5)   => usbc_tx2_en,
+      lvds_oen_o(14 downto 10) => usbc_tx3_en,
+      lvds_oen_o(19 downto 15) => usbc_tx4_en,
       usb_rstn_o              => usb_ures_o,
       usb_ebcyc_i             => usb_pa_io(3),
       usb_speed_i             => usb_pa_io(0),
@@ -425,6 +441,10 @@ begin
   OneWire_CB_splz     <= '1'; -- Strong Pull-Up disabled
   OneWire_aux_CB_splz <= '1'; -- Strong Pull-Up disabled
 
-  nres_out_o <= '0';
+  nres_out_o <= s_rstn_wr_ref; -- inactive ('1') after reset, as on SCU5
+
+  -- SFP rate select (rev B): keep low, translator inputs must not float
+  sfp_rate_sel_o     <= '0';
+  sfp_aux_rate_sel_o <= '0';
 
 end rtl;
