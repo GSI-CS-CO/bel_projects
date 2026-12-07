@@ -91,6 +91,7 @@ architecture wb_irq_scu_bus_arch of wb_irq_scu_bus is
   signal s_scub_data_out         : std_logic_vector(15 downto 0);
   signal s_scub_data_tri_out     : std_logic;
   signal s_front_out             : std_logic_vector(75 downto 0);
+  signal s_synced_request        : std_logic;
 begin
   mx: scu_bus_mux
   port map(
@@ -157,6 +158,19 @@ begin
     -- irq lines
     irq_i        => scu_srq_active);                    
 
+  sync_request: process(s_front_out, rst_n_i)
+    variable sig_a1 : std_logic;
+    variable sig_a2 : std_logic;
+  begin
+    if rst_n_i = '0' then
+      sig_a2 := '0';
+    elsif rising_edge(clk_sys_i) then
+      sig_a1 := s_front_out(75);
+      sig_a2 := sig_a1;
+    end if;
+    s_synced_request <= sig_a2;
+  end process;
+
   scub_or_standalone: detect_backplane
   generic map (
     Clk_in_Hz      => 62_500_000,
@@ -165,7 +179,7 @@ begin
     clk_i         => clk_sys_i,
     rst_n_i       => rst_n_i,
     trigger       => nscub_dtack,
-    request       => s_front_out(75),
+    request       => s_synced_request,
     is_rmt        => s_is_rmt);
 
   s_scub_data   <= s_scub_data_out when s_scub_data_tri_out = '1' else (others => 'Z');
