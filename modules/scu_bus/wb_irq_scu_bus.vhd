@@ -90,6 +90,7 @@ architecture wb_irq_scu_bus_arch of wb_irq_scu_bus is
   signal ext_nscub_dtack         : std_logic;
   signal s_scub_data_out         : std_logic_vector(15 downto 0);
   signal s_scub_data_tri_out     : std_logic;
+  signal s_front_out             : std_logic_vector(75 downto 0);
 begin
   mx: scu_bus_mux
   port map(
@@ -164,6 +165,7 @@ begin
     clk_i         => clk_sys_i,
     rst_n_i       => rst_n_i,
     trigger       => nscub_dtack,
+    request       => s_front_out(75),
     is_rmt        => s_is_rmt);
 
   s_scub_data   <= s_scub_data_out when s_scub_data_tri_out = '1' else (others => 'Z');
@@ -248,9 +250,9 @@ begin
       clock                  => clk_ref_i,
       reset                  => not rst_n_i,
       -- Frontend
-      front_in               => front_in,               -- Connection to DIOB I/O
-      front_out              => front_out,              -- Connection to DIOB I/O
-      front_dir              => open,                   -- Connection to DIOB I/O
+      front_in               => s_is_rmt & front_in,              -- Connection to DIOB I/O
+      front_out              => s_front_out,                      -- Connection to DIOB I/O
+      front_dir              => open,                             -- Connection to DIOB I/O
       frontend_plugin_select => s_is_rmt & frontend_plugin_select, -- I/O plugin selection
       rear_in                => rear_in, --UIO(15 downto 0),       --Backplane input/output fed (almost) directly      to user plugin
       rear_out               => rear_out, --UIO(15 downto 0),       --Backplane input/output fed (almost) directly      to user plugin
@@ -274,6 +276,7 @@ begin
 
 
    
+  front_out         <= s_front_out(74 downto 0);
   is_rmt            <= s_is_rmt;
   scub_addr         <= s_scub_addr;
   scub_rdnwr        <= s_scub_rdnwr;

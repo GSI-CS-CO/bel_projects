@@ -14,6 +14,7 @@ entity detect_backplane is
     clk_i         : in std_logic;
     rst_n_i       : in std_logic;
     trigger       : in std_logic;
+    request       : in std_logic;
     is_rmt        : out std_logic
   );
 end entity;
@@ -38,7 +39,7 @@ begin
       else
         cnt := to_unsigned(312500, 21);
       end if;
-    is_rmt <= cnt(cnt'high);
+    is_rmt <= cnt(cnt'high) or request;
     end if;
   end process;
 
