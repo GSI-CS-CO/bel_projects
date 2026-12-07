@@ -158,15 +158,16 @@ begin
     -- irq lines
     irq_i        => scu_srq_active);                    
 
-  sync_request: process(s_front_out, rst_n_i)
+  sync_request: process(clk_sys_i, s_front_out, rst_n_i)
     variable sig_a1 : std_logic;
     variable sig_a2 : std_logic;
   begin
     if rst_n_i = '0' then
+      sig_a1 := '0';
       sig_a2 := '0';
     elsif rising_edge(clk_sys_i) then
-      sig_a1 := s_front_out(75);
       sig_a2 := sig_a1;
+      sig_a1 := s_front_out(75);
     end if;
     s_synced_request <= sig_a2;
   end process;
