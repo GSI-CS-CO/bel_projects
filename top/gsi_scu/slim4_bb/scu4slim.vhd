@@ -451,7 +451,7 @@ begin
     s_lvds_n_i(i) <= fastIO_n_i(i);
     fastIO_p_o(i) <= s_lvds_p_o(i);
   end generate;
-  lemo_out <= s_gpio_o(6 downto 3);
+  lemo_out <= s_front_out(72 downto 69) when is_rmt = '1' else s_gpio_o(6 downto 3);
 
   -- LEMOs
   --lemos : for i in 0 to 2 generate
@@ -525,7 +525,7 @@ begin
   s_front_in(56)           <= serial_cb_in(0);            -- Serial_CB_In1
   s_front_in(57)           <= serial_cb_in(1);            -- Serial_CB_In2
   s_front_in(68 downto 58) <= s_front_out(68 downto 58);  -- feedback
-  s_front_in(72 downto 69) <= s_front_out(72 downto 69);  -- feedback, front LEMO outputs are not connected
+  s_front_in(72 downto 69) <= s_front_out(72 downto 69);  -- feedback
   s_front_in(74 downto 73) <= lemo_in;                    -- front LEMO inputs
 
   -- Extend LEMO input/outputs to LEDs at 20Hz
