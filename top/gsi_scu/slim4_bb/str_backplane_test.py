@@ -29,6 +29,11 @@ Test steps
   5. link       (--drive --link OUT=IN) external cable from an output channel
                 to an input channel. This is the only end-to-end test of the
                 SCU4.1 driver direction switches.
+  6. lemo       (--lemo OUT=IN) external cable from a front LEMO output
+                (LEMO_OUT_0..3, virtual 56..59) to a front LEMO input
+                (LEMO_IN_0..1, virtual 60..61). In standalone mode the LEMO
+                outputs and their LEDs are driven by the blackbox; older
+                gateware drives them from the SCU GPIO.
   Extra modes: --watch (print inputs), --toggle (blink outputs for a scope).
 
 --drive switches the blackbox user plugin to gpio and toggles real outputs.
@@ -39,9 +44,11 @@ Examples (on the SCU):
   ./str_backplane_test.py dev/wbm0
   ./str_backplane_test.py dev/wbm0 --drive
   ./str_backplane_test.py dev/wbm0 --drive --link L3.1=R1.1 --link L2.4=R2.2
+  ./str_backplane_test.py dev/wbm0 --lemo 0=0 --lemo 3=1
   ./str_backplane_test.py tcp/scuxl1234 --cli --watch
 Offline self-test of the script logic:
   ./str_backplane_test.py --sim L2=out,L3=out,R1=in --drive --link L3.1=R1.1 --yes
+  ./str_backplane_test.py --sim L2=out --lemo 0=0 --lemo 2=1 --yes
 """
 
 import argparse
@@ -102,6 +109,12 @@ SLOT_LINES = [
     ["BS3", "BS6", "BS2", "BS5", "BS1", "BS4"],
 ]
 CARDLET_EMPTY_ID = 0xFF
+
+# Front LEMOs: platforms_reference.tex front I/O 69..74 -> virtual 56..61,
+# i.e. an imaginary 8th cardlet (slot index 7): channels 0..3 out, 4..5 in.
+LEMO_SLOT = 7
+NR_LEMO_OUT = 4
+NR_LEMO_IN = 2
 
 # Fallback if str_backplane_config.json is not found: id -> (plugin, device, ios)
 BUILTIN_CARDLETS = {
@@ -205,7 +218,7 @@ class SimComm:
     A_D/A_A regardless of direction, i.e. the old bug).
     """
 
-    def __init__(self, spec, links, table):
+    def __init__(self, spec, links, table, lemo_links=()):
         self.table = table
         self.types = [CARDLET_EMPTY_ID] * 6
         self.nocomm = False
@@ -221,6 +234,7 @@ class SimComm:
             name, kind = item.split("=")
             self.types[SLOTS.index(name.upper())] = kind_ids.get(kind, None) or int(kind, 0)
         self.links = links                 # list of ((slot, ch), (slot, ch))
+        self.lemo_links = lemo_links       # list of (out 0..3, in 0..1)
         self.regs = {REG_CID_SYSTEM: EXP_CID_SYSTEM, REG_CID_GROUP: EXP_CID_GROUP,
                      REG_BB_VERSION: 0x0012, REG_BB_PLATFORM_VARIANT: PLATFORM_SCU << 8,
                      REG_BB_STATUS: 0, REG_BB_FRONTEND: FRONTEND_STR_BACKPLANE,
@@ -267,9 +281,17 @@ class SimComm:
             word = 0
             for n in range((addr - GPIO_IN) * 16, (addr - GPIO_IN) * 16 + 16):
                 s, ch = divmod(n, 8)
-                if s >= 6 or ch >= 6:
+                if (s >= 6 and s != LEMO_SLOT) or ch >= 6:
                     continue
                 if ((self.regs.get(GPIO_PROC_SEL + n // 4, 0) >> (4 * (n % 4))) & 0xF) != PROC_PASS:
+                    continue
+                if s == LEMO_SLOT:
+                    if ch < NR_LEMO_OUT:            # front_in(72:69) = front_out(72:69) feedback
+                        val = self._bit(GPIO_OUT, n)
+                    else:                           # cable from a LEMO output
+                        val = int(any(self._bit(GPIO_OUT, virt(LEMO_SLOT, o))
+                                      for o, i in self.lemo_links if i == ch - NR_LEMO_OUT))
+                    word |= val << (n % 16)
                     continue
                 ios = self._ios(s)
                 val = 0
@@ -441,7 +463,7 @@ class BackplaneTest:
         return True
 
     # ---- gpio setup / restore
-    def gpio_setup(self):
+    def gpio_setup(self, lemo=False):
         self.saved = {
             "user": self.c.read(REG_BB_USER_SEL),
             "proc": self.read_words(GPIO_PROC_SEL, NR_PROC_WORDS) if self.c.read(REG_BB_USER_SEL) == USER_GPIO else None,
@@ -458,6 +480,10 @@ class BackplaneTest:
                 for ch in range(6):
                     n = virt(s, ch)
                     proc[n // 4] |= PROC_PASS << (PROC_BITS * (n % 4))
+        if lemo:
+            for ch in range(NR_LEMO_OUT + NR_LEMO_IN):
+                n = virt(LEMO_SLOT, ch)
+                proc[n // 4] |= PROC_PASS << (PROC_BITS * (n % 4))
         self.write_words(GPIO_PROC_SEL, proc)
 
     def gpio_restore(self):
@@ -563,6 +589,35 @@ class BackplaneTest:
                 got = {g for _, g in seen}
                 self.r("FAIL", f"{name}: " + (f"input stuck at {got.pop()}" if len(got) == 1 else "input does not follow"))
 
+    # ---- 6
+    def test_lemo(self, links, cycles):
+        Report.section("6  front LEMO output -> input (external cable)")
+        for out, inp in links:
+            o, i = (LEMO_SLOT, out), (LEMO_SLOT, NR_LEMO_OUT + inp)
+            name = f"LEMO_OUT_{out} -> LEMO_IN_{inp}"
+            idle = self.sample()(*i)
+            seen = []
+            for _ in range(cycles):
+                for v in (1, 0):
+                    self.drive({o: v})
+                    time.sleep(0.005)
+                    rd = self.sample()
+                    seen.append((v, rd(*i), rd(*o)))
+            self.drive({})
+            if not all(v == fb for v, _, fb in seen):
+                self.r("FAIL", f"{name}: LEMO_OUT_{out} feedback (front_in = front_out) does not follow")
+            elif all(v == got for v, got, _ in seen):
+                self.r("PASS", f"{name}: follows ({cycles} cycles)")
+            elif all(v != got for v, got, _ in seen):
+                self.r("PASS", f"{name}: follows inverted ({cycles} cycles)")
+            else:
+                got = {g for _, g, _ in seen}
+                if len(got) == 1:
+                    self.r("FAIL", f"{name}: input stuck at {got.pop()} (idle {idle}). Cable? Gateware before "
+                                   f"35aa7d4ec drives the LEMO outputs from the SCU GPIO, not from the blackbox")
+                else:
+                    self.r("FAIL", f"{name}: input does not follow")
+
     # ---- extra modes
     def watch(self, interval):
         ins = [(s, ch) for s in range(6) if self.kinds[s] in ("in", "mixed") for ch in range(6)]
@@ -611,6 +666,16 @@ def parse_chan(text, allow_slot=False):
     return SLOTS.index(name), int(ch) - 1
 
 
+def parse_lemo(text):
+    a, sep, b = text.partition("=")
+    if not (sep and a.strip().isdigit() and b.strip().isdigit()):
+        raise argparse.ArgumentTypeError("lemo format is OUT=IN, e.g. 0=0 (LEMO_OUT_0 -> LEMO_IN_0)")
+    o, i = int(a), int(b)
+    if not (0 <= o < NR_LEMO_OUT and 0 <= i < NR_LEMO_IN):
+        raise argparse.ArgumentTypeError(f"'{text}': LEMO out must be 0..{NR_LEMO_OUT - 1}, in 0..{NR_LEMO_IN - 1}")
+    return o, i
+
+
 def parse_link(text):
     a, sep, b = text.partition("=")
     if not sep:
@@ -626,6 +691,8 @@ def main():
     ap.add_argument("--drive", action="store_true", help="switch to gpio user plugin and drive outputs (tests 4, 5)")
     ap.add_argument("--link", type=parse_link, action="append", default=[], metavar="OUT=IN",
                     help="external cable from output channel to input channel, e.g. L3.1=R1.1 (repeatable)")
+    ap.add_argument("--lemo", type=parse_lemo, action="append", default=[], metavar="OUT=IN",
+                    help="cable from front LEMO output 0..3 to LEMO input 0..1, e.g. 0=0 (test 6, repeatable)")
     ap.add_argument("--cycles", type=int, default=10, help="toggle cycles per link (default 10)")
     ap.add_argument("--watch", action="store_true", help="with gpio plugin: print input cardlet values continuously")
     ap.add_argument("--toggle", type=lambda x: parse_chan(x, True), action="append", default=[], metavar="SLOT[.CH]",
@@ -640,7 +707,7 @@ def main():
     table = load_cardlet_table()
     try:
         if args.sim is not None:
-            comm = SimComm(args.sim, args.link, table)
+            comm = SimComm(args.sim, args.link, table, args.lemo)
         elif args.cli:
             comm = CliComm(args.device, BB_SLOT, args.scub_base)
         else:
@@ -652,20 +719,23 @@ def main():
 
     report = Report()
     t = BackplaneTest(comm, report, table)
-    uses_gpio = args.drive or args.watch or args.toggle
+    uses_gpio = args.drive or args.watch or args.toggle or args.lemo
     try:
         t.test_identity()
         if t.test_blackbox() and t.test_backplane(args.settle) and uses_gpio:
             if not args.yes and args.sim is None:
-                ans = input("\nThis switches the blackbox to the gpio user plugin and drives the cardlet outputs.\n"
+                ans = input("\nThis switches the blackbox to the gpio user plugin and drives the cardlet"
+                            + (" and front LEMO" if args.lemo else "") + " outputs.\n"
                             "Connected equipment will see the signals. Continue? [y/N] ")
                 if ans.strip().lower() != "y":
                     uses_gpio = False
             if uses_gpio:
-                t.gpio_setup()
+                t.gpio_setup(lemo=bool(args.lemo))
                 if args.drive:
                     t.test_loopback()
                     t.test_links(args.link, args.cycles)
+                if args.lemo:
+                    t.test_lemo(args.lemo, args.cycles)
                 if args.toggle:
                     t.toggle(args.toggle, args.hz, args.seconds)
                 if args.watch:
