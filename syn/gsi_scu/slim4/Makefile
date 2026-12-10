@@ -18,6 +18,7 @@ CFLAGS        += -O2
 $(TARGET).elf: $(PATHSCU)/main.c  $(INCPATH)/display.c  $(PATHSCU)/cb.c \
                $(PATHSCU)/scu_bus.c $(PATHSCU)/scu_mil.c $(PATHSCU)/fg.c  \
                $(PATHSCU)/dow_crc.c $(PATHSCU)/history.c \
+               $(PATHSCU)/w1-hw.c $(WRPC_IMPORT)/dev/w1.c $(WRPC_IMPORT)/dev/w1-temp.c \
                $(INCPATH)/mprintf.c $(INCPATH)/irq.c $(INCPATH)/mini_sdb.c \
                $(INCPATH)/stack-check.c $(INCPATH)/aux.c $(INCPATH)/sdb_add.c \
                $(INCPATH)/assert.c \
