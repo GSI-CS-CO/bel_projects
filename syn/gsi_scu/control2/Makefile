@@ -4,6 +4,7 @@ FLASH       = EPCS128
 RAM_SIZE    = 180224
 SHARED_SIZE = 80K
 USRCPUCLK   = 125000
+VERSION     = 1.0.1
 PATHSCU     = ../../../top/gsi_scu
 CFLAGS      = -I. -I$(PSCU)/include -I$(WRPC_IMPORT) -I$(PATHSCU) -DHISTORY -fno-toplevel-reorder
 
