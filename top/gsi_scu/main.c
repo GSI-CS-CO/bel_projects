@@ -229,16 +229,6 @@ void disable_slave_irq(int channel) {
   }
 }
 
-/** @brief delay in multiples of one millisecond
- *  uses the system timer
- *  @param ms delay value in milliseconds
- */
-void msDelayBig(uint64_t ms)
-{
-  uint64_t later = getSysTime() + ms * 1000000ULL / 8;
-  while(getSysTime() < later) {asm("# noop");}
-}
-
 /** @brief sends the parameters for the next interpolation interval
  *  @param slot number of the slot, including the high bits with the information SIO or MIL_EXT
  *  @param fg_base base address of the function generator macro
@@ -1335,8 +1325,6 @@ int main(void) {
   fg_mb_slot = mb_slot; //tell saftlib the mailbox slot for sw irqs
 
   init_irq_table();
-
-  msDelayBig(1500); //wait for wr deamon to read sdbfs
 
   if((int)cpu_info_base == ERROR_NOT_FOUND) {
     mprintf("no CPU INFO ROM found!\n");
