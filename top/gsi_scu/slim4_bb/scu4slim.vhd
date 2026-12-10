@@ -472,7 +472,7 @@ begin
   --lemo_out <= s_gpio_o(6 downto 3);
 
   -- Lemo LEDs
-  s_lemo_led (3 downto 0) <= s_gpio_o(6 downto 3);
+  s_lemo_led (3 downto 0) <= s_front_out(72 downto 69) when is_rmt = '1' else s_gpio_o(6 downto 3);
   s_lemo_led (5 downto 4) <= lemo_in;
 
   -- ECA to gpio
