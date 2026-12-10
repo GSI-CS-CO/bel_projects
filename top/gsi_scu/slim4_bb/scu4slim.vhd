@@ -175,6 +175,7 @@ architecture rtl of scu4slim_bb is
   signal s_led_track    : std_logic;
   signal s_led_pps      : std_logic;
   signal s_lemo_led     : std_logic_vector (5 downto 0);
+  signal s_lemo_out_led : std_logic_vector (3 downto 0);
 
   signal s_gpio_o    : std_logic_vector(30 downto 0);
   signal s_gpio_i    : std_logic_vector(2 downto 0);
@@ -472,7 +473,12 @@ begin
   --lemo_out <= s_gpio_o(6 downto 3);
 
   -- Lemo LEDs
-  s_lemo_led (3 downto 0) <= s_front_out(72 downto 69) when is_rmt = '1' else s_gpio_o(6 downto 3);
+  s_lemo_out_led <= s_front_out(72 downto 69) when is_rmt = '1' else s_gpio_o(6 downto 3);
+  -- SCU4.1: lemo out LEDs 0/1 and 2/3 are swapped on the front panel
+  s_lemo_led (0)          <= s_lemo_out_led(1);
+  s_lemo_led (1)          <= s_lemo_out_led(0);
+  s_lemo_led (2)          <= s_lemo_out_led(3);
+  s_lemo_led (3)          <= s_lemo_out_led(2);
   s_lemo_led (5 downto 4) <= lemo_in;
 
   -- ECA to gpio
