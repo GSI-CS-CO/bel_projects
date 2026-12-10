@@ -530,7 +530,9 @@ begin
   s_front_in(55 downto 44) <= A_nSRQ(12 downto 1);        -- SRQ1 - SRQ12
   s_front_in(56)           <= serial_cb_in(0);            -- Serial_CB_In1
   s_front_in(57)           <= serial_cb_in(1);            -- Serial_CB_In2
-  s_front_in(68 downto 58) <= s_front_out(68 downto 58);  -- feedback
+  s_front_in(68 downto 65) <= s_front_out(68 downto 65);  -- feedback
+  s_front_in(64)           <= A_nDtack;                   -- Dtack
+  s_front_in(63 downto 58) <= s_front_out(63 downto 58);  -- feedback
   s_front_in(72 downto 69) <= s_front_out(72 downto 69);  -- feedback
   s_front_in(74 downto 73) <= lemo_in;                    -- front LEMO inputs
 
