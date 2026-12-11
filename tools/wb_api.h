@@ -197,6 +197,21 @@ eb_status_t wb_eca_stats_get(eb_device_t device,               // EB device
                              int32_t  *lateOffset              // offset for late events
                              );
 
+// gets # of messages dropped by the ECA because its input was full. Separate from wb_eca_stats_get, older gateware
+// has no such register (SDB ABI minor < 1); then an error is returned and nDropped is 0
+eb_status_t wb_eca_stats_get_dropped(eb_device_t device,       // EB device
+                                     int devIndex,             // 0,1,2... - there may be more than 1 device on the WB bus
+                                     uint32_t *nDropped        // # of dropped messages
+                                     );
+
+// gets # of partial messages: cycles on the ECA input that ended inside a message, discarded by the ECA and not
+// part of nMessages. Older gateware has no such register (SDB ABI minor < 1); then an error is returned and
+// nPartial is 0
+eb_status_t wb_eca_stats_get_partial(eb_device_t device,       // EB device
+                                     int devIndex,             // 0,1,2... - there may be more than 1 device on the WB bus
+                                     uint32_t *nPartial        // # of partial messages
+                                     );
+
 // get ID of the 1st 1-wire sensor found on the specified bus
 eb_status_t wb_1wire_get_id(eb_device_t device,                // EB device
                             int devIndex,                      // 0,1,2... - there may be more than 1 device on the WB bus

@@ -847,6 +847,62 @@ eb_status_t wb_eca_stats_get(eb_device_t device, int devIndex, uint64_t *nMessag
 } // wb_eca_stats_get
 
 
+eb_status_t wb_eca_stats_get_dropped(eb_device_t device, int devIndex, uint32_t *nDropped)
+{
+  eb_cycle_t  cycle;
+  eb_data_t   data;
+  eb_status_t status;
+
+#ifdef WB_SIMULATE
+  *nDropped = 0;
+
+  return EB_OK;
+#endif
+
+  *nDropped = 0;
+
+  // older gateware has no cnt_drop and answers 0x34 with ACK + undefined data (no ERR), so require the
+  // SDB ABI minor version that introduced the register
+  if ((status = wb_check_device(device, ECA_TAP_VENDOR, ECA_TAP_PRODUCT, ECA_TAP_VMAJOR, ECA_TAP_VMINOR_DROP, devIndex, &eca_tap_addr)) != EB_OK) return status;
+
+  if ((status = eb_cycle_open(device, 0, eb_block, &cycle)) != EB_OK) return status;
+  eb_cycle_read(cycle, eca_tap_addr + ECA_TAP_CNT_DROP_GET, EB_BIG_ENDIAN|EB_DATA32, &data);
+  if ((status = eb_cycle_close(cycle)) != EB_OK) return status;
+
+  *nDropped = (uint32_t)data;
+
+  return status;
+} // wb_eca_stats_get_dropped
+
+
+eb_status_t wb_eca_stats_get_partial(eb_device_t device, int devIndex, uint32_t *nPartial)
+{
+  eb_cycle_t  cycle;
+  eb_data_t   data;
+  eb_status_t status;
+
+#ifdef WB_SIMULATE
+  *nPartial = 0;
+
+  return EB_OK;
+#endif
+
+  *nPartial = 0;
+
+  // older gateware has no cnt_partial and answers 0x38 with ACK + undefined data (no ERR), so require the
+  // SDB ABI minor version that introduced the register
+  if ((status = wb_check_device(device, ECA_TAP_VENDOR, ECA_TAP_PRODUCT, ECA_TAP_VMAJOR, ECA_TAP_VMINOR_PARTIAL, devIndex, &eca_tap_addr)) != EB_OK) return status;
+
+  if ((status = eb_cycle_open(device, 0, eb_block, &cycle)) != EB_OK) return status;
+  eb_cycle_read(cycle, eca_tap_addr + ECA_TAP_CNT_PARTIAL_GET, EB_BIG_ENDIAN|EB_DATA32, &data);
+  if ((status = eb_cycle_close(cycle)) != EB_OK) return status;
+
+  *nPartial = (uint32_t)data;
+
+  return status;
+} // wb_eca_stats_get_partial
+
+
 eb_status_t wb_1wire_get_id(eb_device_t device, int devIndex, unsigned int busIndex, unsigned int family, short isUserFlag, uint64_t *id)
 {
   eb_status_t  status;

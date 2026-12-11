@@ -61,9 +61,13 @@ architecture rtl of eca_tap is
   signal r_cnt_word : unsigned(2 downto 0) := (others => '0'); -- position inside the 8 word message, follows eca_wb_event S0..S7
   signal r_cnt_msg  : unsigned(63 downto 0) := (others => '0');
   signal r_cnt_late  : unsigned(31 downto 0) := (others => '0');
+  signal r_cnt_drop  : unsigned(31 downto 0) := (others => '0');
+  signal r_cnt_partial : unsigned(31 downto 0) := (others => '0');
   signal s_diff_neg, s_diff_le_max_offs, s_diff_lo_lt_offs : std_logic := '0';
   signal r_is_late : std_logic_vector(0 downto 0) := (others => '0');
   signal r_en, r_en0, r_en1, s_push, s_last_word, s_new_min, s_new_max : std_logic := '0';
+  signal r_drop, s_drop, r_en_drop : std_logic := '0';
+  signal r_en_partial : std_logic := '0';
   signal s_valid : std_logic_vector(0 downto 0) := (others => '0');
 
   signal s_empty, s_full, r_push, s_pop : std_logic;
@@ -81,17 +85,21 @@ architecture rtl of eca_tap is
   constant c_DIFF_MAX   : natural := 1;
   constant c_DIFF_MEAN  : natural := 2;
   constant c_CNT_LATE   : natural := 3;
+  constant c_CNT_DROP   : natural := 4;
+  constant c_CNT_PARTIAL : natural := 5;
 
   signal s_ctrl_error_i       : std_logic_vector(1-1 downto 0)  := (others => '0'); -- Error control
   signal s_ctrl_stall_i       : std_logic_vector(1-1 downto 0)  := (others => '0'); -- flow control
   signal s_ctrl_reset_o       : std_logic_vector(1-1 downto 0)  := (others => '0'); -- Resets ECA-Tap
-  signal s_ctrl_clear_o       : std_logic_vector(4-1 downto 0)  := (others => '0'); -- b2: clear count/accu, b1: clear max, b0: clear min
+  signal s_ctrl_clear_o       : std_logic_vector(6-1 downto 0)  := (others => '0'); -- b5: clear partial count, b4: clear drop count, b3: clear late count, b2: clear count/accu, b1: clear max, b0: clear min
   signal s_ctrl_capture_o     : std_logic_vector(1-1 downto 0)  := (others => '0'); -- Enable/Disable Capture
   signal s_ctrl_cnt_msg_i     : std_logic_vector(64-1 downto 0) := (others => '0'); -- Message Count
   signal s_ctrl_diff_acc_i    : std_logic_vector(64-1 downto 0) := (others => '0'); -- Accumulated differences (dl - ts)
   signal s_ctrl_diff_min_i    : std_logic_vector(64-1 downto 0) := (others => '0'); -- Minimum difference
   signal s_ctrl_diff_max_i    : std_logic_vector(64-1 downto 0) := (others => '0'); -- Maximum difference
   signal s_ctrl_cnt_late_i    : std_logic_vector(32-1 downto 0) := (others => '0'); -- Late Message Count
+  signal s_ctrl_cnt_drop_i    : std_logic_vector(32-1 downto 0) := (others => '0'); -- Dropped Message Count (ECA input full)
+  signal s_ctrl_cnt_partial_i : std_logic_vector(32-1 downto 0) := (others => '0'); -- Partial Message Count (cycle ended inside a message)
   signal s_ctrl_offset_late_o  : std_logic_vector(32-1 downto 0) := (others => '0'); -- Offset on difference. Controls condition for Late Message Counter increment
 
 
@@ -192,16 +200,22 @@ instOn: if g_build_tap = TRUE generate
 
     cnt_late_i    => s_ctrl_cnt_late_i, 
     cnt_late_V_i  => s_valid,
+    cnt_drop_i    => s_ctrl_cnt_drop_i,
+    cnt_drop_V_i  => s_valid,
+    cnt_partial_i => s_ctrl_cnt_partial_i,
+    cnt_partial_V_i => s_valid,
     offset_late_o => s_ctrl_offset_late_o,
     ctrl_i        => ctrl_i,
     ctrl_o        => ctrl_o  );
 
 
-  s_valid(0)        <= not (r_en or r_en0);
+  s_valid(0)        <= not (r_en or r_en0 or r_en_drop);
   s_ctrl_cnt_msg_i  <= std_logic_vector(r_cnt_msg);
   s_ctrl_diff_acc_i <= std_logic_vector(r_diff_acc);
   s_ctrl_diff_min_i <= std_logic_vector(r_min);
   s_ctrl_diff_max_i <= std_logic_vector(r_max);
+  s_ctrl_cnt_drop_i <= std_logic_vector(r_cnt_drop);
+  s_ctrl_cnt_partial_i <= std_logic_vector(r_cnt_partial);
 
   -- incoming word enable. Only writes advance the ECA input, reads are acked and ignored
   s_push    <= tap_in_i.cyc AND tap_in_i.stb AND tap_in_i.we AND NOT tap_out_i.stall;
@@ -223,19 +237,61 @@ instOn: if g_build_tap = TRUE generate
   -- Tracking this independent of capture, clear and reset keeps the tap aligned with the ECA.
   s_last_word <= s_push when r_cnt_word = 7 else '0';
 
+  -- The ECA only refuses a message at its first word, then answers ERR to all writes until CYC
+  -- is low, so ERR is sticky for the cycle. ERR lags STB by one clock, which is always in time
+  -- for the eighth word. ACK/ERR of cycle end never reach r_drop, low CYC takes priority.
+  s_drop <= r_drop or tap_out_i.err;
+
   word_cnt : process(clk_sys_i)
   begin
     if rising_edge(clk_sys_i) then
       if rst_sys_n_i = '0' then
         r_cnt_word <= (others => '0');
         r_en       <= '0';
+        r_en_drop  <= '0';
+        r_en_partial <= '0';
+        r_drop     <= '0';
       else
-        r_en <= s_last_word and s_ctrl_capture_o(0); -- on r_en = '1', s_dl contains timestamp
+        r_en      <= s_last_word and s_ctrl_capture_o(0); -- on r_en = '1', s_dl contains timestamp
+        r_en_drop <= s_last_word and s_ctrl_capture_o(0) and s_drop;
+        -- CYC low while inside a message: the ECA discards the partial message. r_cnt_word is reset in
+        -- this very clock, so this fires once per such cycle end.
+        r_en_partial <= f_eca_tap_bool(tap_in_i.cyc = '0' and r_cnt_word /= 0) and s_ctrl_capture_o(0);
         if tap_in_i.cyc = '0' then
           r_cnt_word <= (others => '0');
-        elsif s_push = '1' then
-          r_cnt_word <= r_cnt_word + 1;              -- wraps, next message in the same cycle
+          r_drop     <= '0';
+        else
+          r_drop     <= s_drop;
+          if s_push = '1' then
+            r_cnt_word <= r_cnt_word + 1;            -- wraps, next message in the same cycle
+          end if;
         end if;
+      end if;
+    end if;
+  end process;
+
+  -- Drop Counter: complete messages seen by the tap and refused by the ECA. Stays part of cnt_msg,
+  -- so messages accepted by the ECA = cnt_msg - cnt_drop
+  drop_cnt : process(clk_sys_i)
+  begin
+    if rising_edge(clk_sys_i) then
+      if(rst_sys_n_i = '0' or s_ctrl_reset_o = "1" or s_ctrl_clear_o(c_CNT_DROP) = '1') then
+        r_cnt_drop <= (others => '0');
+      elsif r_en_drop = '1' then
+        r_cnt_drop <= r_cnt_drop + 1;
+      end if;
+    end if;
+  end process;
+
+  -- Partial Counter: cycles that ended inside a message, i.e. partial messages the ECA discarded.
+  -- They are not part of cnt_msg. A partial message in a cycle the ECA refused (ERR) counts as well.
+  partial_cnt : process(clk_sys_i)
+  begin
+    if rising_edge(clk_sys_i) then
+      if(rst_sys_n_i = '0' or s_ctrl_reset_o = "1" or s_ctrl_clear_o(c_CNT_PARTIAL) = '1') then
+        r_cnt_partial <= (others => '0');
+      elsif r_en_partial = '1' then
+        r_cnt_partial <= r_cnt_partial + 1;
       end if;
     end if;
   end process;

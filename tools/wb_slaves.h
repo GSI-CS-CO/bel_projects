@@ -286,6 +286,8 @@
 #define ECA_TAP_PRODUCT              ECA_TAP_SDB_DEVICE_ID   // product ID
 #define ECA_TAP_VMAJOR               1                       // major revision
 #define ECA_TAP_VMINOR               0                       // minor revision
+#define ECA_TAP_VMINOR_DROP          1                       // minor revision with cnt_drop (0x34)
+#define ECA_TAP_VMINOR_PARTIAL       1                       // minor revision with cnt_partial (0x38)
 
 // register offsets
 // see eca_tap_regs.h
