@@ -153,13 +153,15 @@ void printSnoopData(int snoopInterval, int snoopLockFlag, int64_t contMaxPosDT, 
   int64_t  dtSumAct;
   int      averageAct;
   static uint64_t nMessagePrev = 0;
-  static uint64_t dtSumPrev    = 0;
+  static int64_t  dtSumPrev    = 0;
 
-  average      = (int)(ecaDtSum/(1000*ecaNMessage+1)); // ns -> us
+  // averages in us; divide signed by signed: the message counts are unsigned, and an int64 / uint64 division
+  // turned negative sums (late messages) into garbage
+  average      = ecaNMessage ? (int)(ecaDtSum / (int64_t)ecaNMessage / 1000) : 0; // ns -> us
   latency      = (AHEADT - ecaMin) / 1000.0;           // ns -> us
   nMessageAct  = ecaNMessage - nMessagePrev;
   dtSumAct     = ecaDtSum - dtSumPrev;
-  averageAct   = (int)(dtSumAct/(1000*nMessageAct+1));
+  averageAct   = nMessageAct ? (int)(dtSumAct / (int64_t)nMessageAct / 1000) : 0;
 
   nMessagePrev = ecaNMessage;
   dtSumPrev    = ecaDtSum;
