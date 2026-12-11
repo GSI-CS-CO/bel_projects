@@ -5,12 +5,6 @@
 #include <string.h>
 #include <stack.h>
 
-#if 0
-#include "syscon.h"
-#endif
-#if 0
-#include "hw/memlayout.h"
-#endif
 #include "mprintf.h"
 #include "display.h"
 #include "irq.h"
@@ -18,10 +12,9 @@
 #include "aux.h"
 #include "mini_sdb.h"
 #include "board.h"
+#undef BASE_ONEWIRE // fixed WR core address, see w1-hw.c
 #include "uart.h"
-#if 0
 #include "w1.h"
-#endif
 #include "fg.h"
 #include "cb.h"
 #include "scu_mil.h"
@@ -78,7 +71,7 @@
 #define MY_ECA_TAG      0xdeadbeef //just define a tag for ECA actions we want to receive
 
 
-extern struct w1_bus wrpc_w1_bus;
+extern unsigned char *BASE_ONEWIRE; // set at runtime, see w1-hw.c
 extern inline int cbisEmpty(volatile struct channel_regs*, int);
 extern inline int cbRead(volatile struct channel_buffer*, volatile struct channel_regs*, int, struct param_set*);
 extern inline int cbisFull(volatile struct channel_regs*, int);
@@ -123,7 +116,6 @@ volatile unsigned short* scub_base     = 0;
 volatile unsigned int* scub_irq_base   = 0;
 volatile unsigned int* scu_mil_base    = 0;
 volatile unsigned int* mil_irq_base    = 0;
-volatile unsigned int* wr_1wire_base   = 0;
 volatile unsigned int* user_1wire_base = 0;
 volatile unsigned int* cpu_info_base   = 0;
 volatile uint32_t     *pECAQ           = 0; // WB address of ECA queue
@@ -235,20 +227,6 @@ void disable_slave_irq(int channel) {
 
     //mprintf("IRQs for slave %d disabled.\n", slot);
   }
-}
-
-/** @brief delay in multiples of one millisecond
- *  uses the system timer
- *  @param ms delay value in milliseconds
- */
-void msDelayBig(uint64_t ms)
-{
-  uint64_t later = getSysTime() + ms * 1000000ULL / 8;
-  while(getSysTime() < later) {asm("# noop");}
-}
-
-void msDelay(uint32_t msecs) {
-  usleep(1000 * msecs);
 }
 
 /** @brief sends the parameters for the next interpolation interval
@@ -652,20 +630,22 @@ void disable_channel(unsigned int channel) {
   }
 }
 
-/** @brief updates the temperatur information in the shared section
+/** @brief updates the 1Wire IDs and temperatures in the shared section
+ *  Reads the extension board (port 0) and the backplane (port 1) via the
+ *  user 1Wire controller. The board sensor is on the 1Wire controller inside
+ *  the WR core, which the user LM32 can't reach since WR core v5, so
+ *  board_id and board_temp stay at -1.
+ *  ext_id is also used by scan_scu_bus() to detect the MIL extension.
  */
 void updateTemp() {
-#if 0
-  BASE_ONEWIRE = (unsigned char *)wr_1wire_base;
-  wrpc_w1_init();
-  ReadTempDevices(0, &board_id, &board_temp);
+  if ((int)user_1wire_base == ERROR_NOT_FOUND || user_1wire_base == 0) {
+    mprintf("no user 1Wire controller found\n");
+    return;
+  }
   BASE_ONEWIRE = (unsigned char *)user_1wire_base;
   wrpc_w1_init();
   ReadTempDevices(0, &ext_id, &ext_temp);
   ReadTempDevices(1, &backplane_id, &backplane_temp);
-  BASE_ONEWIRE = (unsigned char *)wr_1wire_base; // important for PTP deamon
-  wrpc_w1_init();
-#endif
 }
 
 /** @brief initialize the irq table and set the irq mask
@@ -1333,7 +1313,6 @@ int main(void) {
   find_device_multi(&found_sdb[0], &clu_cb_idx, 20, GSI, LM32_CB_CLUSTER); // find location of cluster crossbar
   scu_mil_base  = (unsigned int*)find_device_adr(GSI,SCU_MIL);             // mil extension macro
   mil_irq_base  = (unsigned int*)find_device_adr(GSI, MIL_IRQ_CTRL);       // irq controller for dev bus extension
-  wr_1wire_base = (unsigned int*)find_device_adr(CERN, WR_1Wire);          // 1Wire controller in the WRC
   user_1wire_base = (unsigned int*)find_device_adr(GSI, User_1Wire);       // 1Wire controller on dev crossbar
 
 
@@ -1347,13 +1326,6 @@ int main(void) {
 
   init_irq_table();
 
-  msDelayBig(1500); //wait for wr deamon to read sdbfs
-
-  if ((int)BASE_SYSCON == ERROR_NOT_FOUND)
-    mprintf("no SYS_CON found!\n");
-  else
-    mprintf("SYS_CON found on adr: 0x%x\n", BASE_SYSCON);
-
   if((int)cpu_info_base == ERROR_NOT_FOUND) {
     mprintf("no CPU INFO ROM found!\n");
   } else {
@@ -1361,7 +1333,6 @@ int main(void) {
     mprintf("number MSI endpoints: %d\n", cpu_info_base[1]);
   }
 
-  mprintf("wr_1wire_base is: 0x%x\n", wr_1wire_base);
   mprintf("user_1wire_base is: 0x%x\n", user_1wire_base);
   mprintf("scub_irq_base is: 0x%x\n", scub_irq_base);
   mprintf("mil_irq_base is: 0x%x\n", mil_irq_base);
