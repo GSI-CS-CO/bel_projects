@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
   uint32_t    nCycles;
   uint64_t    ecaNMessage;
   int64_t     ecaDtSum;
+  int64_t     ecaDtAve;                         // average of ECA-Tap (dl - ts) [ns]
   int64_t     ecaDtMin;
   int64_t     ecaDtMax;
   uint32_t    ecaNLate;
@@ -783,10 +784,12 @@ int main(int argc, char** argv) {
     fprintf(stdout, "= ECA-Tap (input) [ns]\n");
     if ((status = wb_eca_stats_get(device, devIndex, &ecaNMessage, &ecaDtSum, &ecaDtMin, &ecaDtMax, &ecaNLate, &ecaLateOffset)) != EB_OK) fprintf(stdout, "warning: can't ECA-Tap statistics (can't find in gateware)\n");
     fprintf(stdout, "--- # of messages     : %"PRIu64"\n", ecaNMessage);
-    fprintf(stdout, "--- ave (dl - ts)     : %d\n", (int32_t)((double)ecaDtSum/(double)ecaNMessage));
+    // 64-bit average: with 32 bits, averages beyond +-2.147 s wrapped (e.g. to -2147483648); 0 if no messages
+    ecaDtAve = ecaNMessage ? ecaDtSum / (int64_t)ecaNMessage : 0;
+    fprintf(stdout, "--- ave (dl - ts)     : %"PRId64"\n", ecaDtAve);
     fprintf(stdout, "--- min (dl - ts)     : %"PRId64"\n", ecaDtMin);
     fprintf(stdout, "--- max (dl - ts)     : %"PRId64"\n", ecaDtMax);
-    fprintf(stdout, "--- calc latency      : %d\n", AHEADT - (int32_t)((double)ecaDtSum/(double)ecaNMessage));
+    fprintf(stdout, "--- calc latency      : %"PRId64"\n", (int64_t)AHEADT - ecaDtAve);
     fprintf(stdout, "--- late offset       : %d\n", ecaLateOffset);
     fprintf(stdout, "--- # of late messages: %u\n", ecaNLate);
     if (wb_eca_stats_get_dropped(device, devIndex, &ecaNDropped) == EB_OK) fprintf(stdout, "--- # of dropped msgs : %u (ECA input full, included in # of messages)\n", ecaNDropped);
