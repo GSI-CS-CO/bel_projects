@@ -1,0 +1,6 @@
+build/
+results/
+__pycache__/
+cocotb_eca_tap
+e~cocotb_eca_tap.o
+*.log
