@@ -423,9 +423,30 @@ begin
   OneWire_CB_splz   <= '1';  --Strong Pull-Up disabled
 
   --Extension Piggy
-  ext_ch(0) <= s_led_pps;
-  ext_ch(1) <= s_core_clk_25m;
-  ext_ch(21 downto 2) <= (others => 'Z');
+  --ext_ch(0) <= s_led_pps;
+  --ext_ch(1) <= s_core_clk_25m;
+  --ext_ch(21 downto 2) <= (others => 'Z');
+
+  Piggy_ID: process(ext_id)
+  begin
+    case ext_id is
+      when "0000" => -- No Piggy
+        ext_ch(21 downto 0) <= (others => 'Z');
+      when "0001" => -- SFP Piggy (FG900172)
+        ext_ch(21 downto 12) <= (others => 'Z');
+        ext_ch(11) <= '1'; --Strong Pull-Up for Piggy OneWire
+        -- Todo: Add SFP Piggy signals and WR DAC signals
+        ext_ch(10 downto 0) <= (others => 'Z');
+      when "0010" => -- Ehternet Piggy (FG900173)
+        ext_ch(0) <= s_led_pps;
+        ext_ch(1) <= s_core_clk_25m;
+        ext_ch(21 downto 2) <= (others => 'Z');
+      when "0011" => -- FastIO Piggy (FG900174)
+        ext_ch(21 downto 0) <= (others => 'Z');
+      when others =>
+        ext_ch(21 downto 0) <= (others => 'Z');
+    end case;
+  end process;
 
   -- I2C to ATXMEGA
   avr_scl             <= s_i2c_scl_pad_out(1) when (s_i2c_scl_padoen(1) = '0') else 'Z';
