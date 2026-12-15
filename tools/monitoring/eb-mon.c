@@ -100,7 +100,7 @@ static void help(void)
   fprintf(stderr, "\n");
   fprintf(stderr, "  wrstatreset  <tWrObs> <tStallObs>  command clears WR statistics and sets observation times (default: 8 50000)\n");
   fprintf(stderr, "  ecatapreset  <lateOffset>          command resets ECA-Tap and sets offset for detection of late events (default: 0)\n");
-  fprintf(stderr, "  ecatapclear  <clearFlag>           command clears ECA-Tap counters (b3: late count, b2: count/accu, b1: max, b0: min)\n");
+  fprintf(stderr, "  ecatapclear  <clearFlag>           command clears ECA-Tap counters (b5: partial count, b4: drop count, b3: late count, b2: count/accu, b1: max, b0: min)\n");
   fprintf(stderr, "  ecatapenable                       command enables capture on ECA-Tap\n");
   fprintf(stderr, "  ecatapdisable                      command disables capture on ECA-Tap\n");
   fprintf(stderr, "  encerrclear  <clearFlag>           command clears the enconder error counter (b1: PHY index 1; b0: PHY index 0)\n");
@@ -153,13 +153,15 @@ void printSnoopData(int snoopInterval, int snoopLockFlag, int64_t contMaxPosDT, 
   int64_t  dtSumAct;
   int      averageAct;
   static uint64_t nMessagePrev = 0;
-  static uint64_t dtSumPrev    = 0;
+  static int64_t  dtSumPrev    = 0;
 
-  average      = (int)(ecaDtSum/(1000*ecaNMessage+1)); // ns -> us
+  // averages in us; divide signed by signed: the message counts are unsigned, and an int64 / uint64 division
+  // turned negative sums (late messages) into garbage
+  average      = ecaNMessage ? (int)(ecaDtSum / (int64_t)ecaNMessage / 1000) : 0; // ns -> us
   latency      = (AHEADT - ecaMin) / 1000.0;           // ns -> us
   nMessageAct  = ecaNMessage - nMessagePrev;
   dtSumAct     = ecaDtSum - dtSumPrev;
-  averageAct   = (int)(dtSumAct/(1000*nMessageAct+1));
+  averageAct   = nMessageAct ? (int)(dtSumAct / (int64_t)nMessageAct / 1000) : 0;
 
   nMessagePrev = ecaNMessage;
   dtSumPrev    = ecaDtSum;
@@ -251,9 +253,12 @@ int main(int argc, char** argv) {
   uint32_t    nCycles;
   uint64_t    ecaNMessage;
   int64_t     ecaDtSum;
+  int64_t     ecaDtAve;                         // average of ECA-Tap (dl - ts) [ns]
   int64_t     ecaDtMin;
   int64_t     ecaDtMax;
   uint32_t    ecaNLate;
+  uint32_t    ecaNDropped;
+  uint32_t    ecaNPartial;
   int32_t     ecaLateOffset;
   int         ecaSumEarly;
   uint32_t    nEncErr;
@@ -781,12 +786,18 @@ int main(int argc, char** argv) {
     fprintf(stdout, "= ECA-Tap (input) [ns]\n");
     if ((status = wb_eca_stats_get(device, devIndex, &ecaNMessage, &ecaDtSum, &ecaDtMin, &ecaDtMax, &ecaNLate, &ecaLateOffset)) != EB_OK) fprintf(stdout, "warning: can't ECA-Tap statistics (can't find in gateware)\n");
     fprintf(stdout, "--- # of messages     : %"PRIu64"\n", ecaNMessage);
-    fprintf(stdout, "--- ave (dl - ts)     : %d\n", (int32_t)((double)ecaDtSum/(double)ecaNMessage));
+    // 64-bit average: with 32 bits, averages beyond +-2.147 s wrapped (e.g. to -2147483648); 0 if no messages
+    ecaDtAve = ecaNMessage ? ecaDtSum / (int64_t)ecaNMessage : 0;
+    fprintf(stdout, "--- ave (dl - ts)     : %"PRId64"\n", ecaDtAve);
     fprintf(stdout, "--- min (dl - ts)     : %"PRId64"\n", ecaDtMin);
     fprintf(stdout, "--- max (dl - ts)     : %"PRId64"\n", ecaDtMax);
-    fprintf(stdout, "--- calc latency      : %d\n", AHEADT - (int32_t)((double)ecaDtSum/(double)ecaNMessage));
+    fprintf(stdout, "--- calc latency      : %"PRId64"\n", (int64_t)AHEADT - ecaDtAve);
     fprintf(stdout, "--- late offset       : %d\n", ecaLateOffset);
     fprintf(stdout, "--- # of late messages: %u\n", ecaNLate);
+    if (wb_eca_stats_get_dropped(device, devIndex, &ecaNDropped) == EB_OK) fprintf(stdout, "--- # of dropped msgs : %u (ECA input full, included in # of messages)\n", ecaNDropped);
+    else                                                                  fprintf(stdout, "--- # of dropped msgs : n/a (not in gateware)\n");
+    if (wb_eca_stats_get_partial(device, devIndex, &ecaNPartial) == EB_OK) fprintf(stdout, "--- # of partial msgs : %u (cycle ended inside a message, discarded by the ECA)\n", ecaNPartial);
+    else                                                                  fprintf(stdout, "--- # of partial msgs : n/a (not in gateware)\n");
   } // getECATap
 
   if (getEncErrCounter) {
