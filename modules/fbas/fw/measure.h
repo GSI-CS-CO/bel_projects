@@ -15,6 +15,7 @@ enum MSR_CNT {
   ECA_VLD_ACT,
   ECA_OVF_ACT,
   BAD_MSG_CNT,
+  OLD_MSG_CNT,
   N_MSR_CNT,
 };
 
@@ -37,23 +38,27 @@ struct msrSumStats {
  * \brief List of measured items
 */
 typedef enum MSR_ITEMS {
-  MSR_TX_DLY,  // transmission delay (requires feedback via LEMO cabling)
-  MSR_SG_LTY,  // signalling latency (requires feedback via LEMO cabling)
+  MSR_ECA_DLY, // ECA handling delay
+  MSR_TX_DLY,  // transmitter handler delay
+  MSR_RX_DLY,  // receiver handler delay
+  MSR_SG_LTY,  // signalling latency
   MSR_MSG_DLY, // messaging delay
   MSR_TTL,     // TTL threshold/interval
-  MSR_ECA_HANDLE,    // ECA handling delay
-  MSR_MAIN_LOOP_PRD, // period of the main loop
+  MSR_ML_PRD,  // period of the main loop
   N_MSR_ITEMS,
 } msrItem_t;
 
 void measurePutTimestamp(msrItem_t item, uint64_t ts);
 uint64_t measureGetTimestamp(msrItem_t item);
-void measureClearSummary(verbosity_t verbose);
+void measureClearSummary(msrItem_t item, verbosity_t verbose);
 void measureSummarize(msrItem_t item, uint64_t from, uint64_t now, verbosity_t verbose);
 void measureExportSummary(msrItem_t item, uint32_t* base, uint32_t offset);
 void measurePrintSummary(msrItem_t item);
 
 uint32_t measureCountEvt(unsigned name, uint32_t value);
 uint32_t measureSetCounter(unsigned name, uint32_t value);
+
+void measureActionRate(unsigned cnt);
+void measureExportActionRate(uint32_t* base);
 
 #endif

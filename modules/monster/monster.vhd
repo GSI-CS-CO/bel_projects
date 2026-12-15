@@ -140,7 +140,8 @@ entity monster is
     g_en_enc_err_counter   : boolean;
     g_en_a10vs             : boolean;
     g_en_cellular_ram      : boolean;
-    g_en_virtual_jtag      : boolean);
+    g_en_virtual_jtag      : boolean;
+    g_en_blackbox          : boolean);
   port(
     -- Required: core signals
     core_clk_20m_vcxo_i    : in    std_logic;
@@ -177,11 +178,15 @@ entity monster is
     wr_aux_sfp_det_i       : in    std_logic;
     wr_aux_sfp_tx_o        : out   std_logic;
     wr_aux_sfp_rx_i        : in    std_logic;
+    wr_aux_dac_sclk_o      : out   std_logic;
+    wr_aux_dac_din_o       : out   std_logic;
+    wr_aux_ndac_cs_o       : out   std_logic_vector(2 downto 1);
     wbar_phy_dis_o         : out   std_logic;
     wbar_phy_aux_dis_o     : out   std_logic;
     -- Optional WR features
     wr_ext_clk_i           : in    std_logic; -- 10MHz
     wr_ext_pps_i           : in    std_logic;
+    wr_ext_pps_aux_i       : in    std_logic;
     wr_uart_o              : out   std_logic;
     wr_uart_i              : in    std_logic;
     wr_pps_out_o           : out   std_logic;
@@ -275,14 +280,16 @@ entity monster is
     usb_pktendn_o          : out   std_logic := 'Z';
     usb_fd_io              : inout std_logic_vector(7 downto 0);
     -- g_en_scubus
-    scubus_a_a             : out   std_logic_vector(15 downto 0) := (others => 'Z');
-    scubus_a_d             : inout std_logic_vector(15 downto 0);
+    scubus_a_a             : out   std_logic_vector(15 downto 0)  := (others => 'Z');
+    scubus_a_d_out         : out   std_logic_vector(15 downto 0);
+    scubus_a_d_in          : in    std_logic_vector(15 downto 0);
+    scubus_a_d_tri_out     : out   std_logic;
     scubus_nsel_data_drv   : out   std_logic := 'Z';
     scubus_a_nds           : out   std_logic := 'Z';
     scubus_a_rnw           : out   std_logic := 'Z';
     scubus_a_ndtack        : in    std_logic;
     scubus_a_nsrq          : in    std_logic_vector(12 downto 1);
-    scubus_a_nsel          : out   std_logic_vector(12 downto 1) := (others => 'Z');
+    scubus_a_nsel          : out   std_logic_vector(12 downto 1)  := (others => 'Z');
     scubus_a_ntiming_cycle : out   std_logic := 'Z';
     scubus_a_sysclock      : out   std_logic := 'Z';
     -- g_en_mil
@@ -433,7 +440,15 @@ entity monster is
     -- g_en_a10ts
     ge_85_c_o              : out   std_logic;
    -- g_en_tempsens
-    tempsens_clr_out       : out   std_logic);
+    tempsens_clr_out       : out   std_logic;
+    -- g_en_blackbox
+    is_rmt                 : out   std_logic := '0';
+    front_in               : in  std_logic_vector(74 downto 0);
+    front_out              : out std_logic_vector(74 downto 0);
+    rear_in                : in  std_logic_vector(47 downto 0);
+    rear_out               : out std_logic_vector(47 downto 0);
+    frontend_plugin_select : in std_logic_vector(1 downto 0)
+);
 end monster;
 
 architecture rtl of monster is
@@ -823,7 +838,10 @@ architecture rtl of monster is
   signal uart_usb           : std_logic; -- from usb
   signal uart_mux           : std_logic; -- either usb or external
   signal uart_wrc           : std_logic; -- from wrc
-  signal s_neorv32_uart_out : std_logic; -- from neorv32
+  signal s_neorv32_uart0_out: std_logic; -- from neorv32
+  signal s_neorv32_uart0_in : std_logic; 
+  signal s_neorv32_uart1_out: std_logic;
+  signal s_neorv32_uart1_in : std_logic;
   signal uart_to_usb        : std_logic;
 
   signal uart_aux_mux : std_logic;
@@ -857,6 +875,7 @@ architecture rtl of monster is
   signal  phy16_aux_i         : t_phy_16bits_from_wrc := c_dummy_phy16_from_wrc;
 
   signal s_link_ok        : std_logic;
+  signal s_link_ok_aux    : std_logic;
 
   signal dac_hpll_load_p1 : std_logic;
   signal dac_dpll_load_p1 : std_logic;
@@ -925,6 +944,9 @@ architecture rtl of monster is
 
   signal owr_pwren : std_logic_vector(1 downto 0);
   signal owr_en    : std_logic_vector(1 downto 0);
+
+  signal owr_pwren_aux : std_logic_vector(1 downto 0);
+  signal owr_en_aux    : std_logic_vector(1 downto 0);
 
   signal sfp_scl_o : std_logic;
   signal sfp_sda_o : std_logic;
@@ -1000,6 +1022,7 @@ architecture rtl of monster is
 
   signal  tag        : std_logic_vector(31 downto 0);
   signal  tag_valid  : std_logic;
+  signal  s_is_rmt   : std_logic;
 
   -- SCU bus signals
   ----------------------------------------------------------------------------------
@@ -1883,8 +1906,8 @@ end generate;
     uart_mux    <= uart_usb and wr_uart_i;
   end generate;
   neorv32_uart_y : if g_en_neorv32 generate
-    uart_to_usb <= s_neorv32_uart_out;
-    uart_mux    <= uart_usb;
+    uart_to_usb <= s_neorv32_uart0_out;
+    s_neorv32_uart0_in    <= uart_usb;
   end generate;
 
   neorv32_n : if not g_en_neorv32 generate
@@ -1912,7 +1935,10 @@ end generate;
       slave_o     => top_bus_master_i(top_slaves'pos(tops_neorv32_ram)),
       master_i    => top_bus_slave_o(top_my_masters'pos(topm_neorv32)),
       master_o    => top_bus_slave_i(top_my_masters'pos(topm_neorv32)),
-      uart_o      => s_neorv32_uart_out,
+      uart0_o     => s_neorv32_uart0_out,
+      uart0_i     => s_neorv32_uart0_in,
+      uart1_o     => s_neorv32_uart1_out,
+      uart1_i     => s_neorv32_uart1_in,
       jtag_tck_i  => s_tck,
       jtag_tdi_i  => s_tdi,
       jtag_tdo_o  => s_tdo,
@@ -2225,6 +2251,24 @@ end generate;
   end generate;
 
   dual_port_wr_core : if g_dual_port_wr generate
+
+    U_DAC_ARB : spec_serial_dac_arb
+      generic map (
+        g_invert_sclk    => false,
+        g_num_extra_bits => 8) -- AD DACs with 24bit interface
+      port map (
+        clk_i         => clk_sys,
+        rst_n_i       => rstn_sys,
+        val1_i        => dac_dpll_data_aux,
+        load1_i       => dac_dpll_load_p1_aux,
+        val2_i        => dac_hpll_data_aux,
+        load2_i       => dac_hpll_load_p1_aux,
+        dac_cs_n_o(0) => wr_aux_ndac_cs_o(1),
+        dac_cs_n_o(1) => wr_aux_ndac_cs_o(2),
+        dac_clr_n_o   => open,
+        dac_sclk_o    => wr_aux_dac_sclk_o,
+        dac_din_o     => wr_aux_dac_din_o);
+
     wr_a10 : if c_is_arria10 generate
     U_WR_CORE : xwr_core
 
@@ -2250,7 +2294,7 @@ end generate;
         clk_dmtd_i           => clk_dmtd_aux,
         clk_ref_i            => clk_ref_aux,
         clk_aux_i            => (others => '0'),
-        pps_ext_i            => wr_ext_pps_i,
+        pps_ext_i            => wr_ext_pps_aux_i,
         rst_n_i              => rstn_sys,
         dac_hpll_load_p1_o   => dac_hpll_load_p1_aux,
         dac_hpll_data_o      => dac_hpll_data_aux,
@@ -2280,6 +2324,10 @@ end generate;
         phy16_i              => phy16_aux_o,
         led_act_o            => link_act_aux,
         led_link_o           => link_up_aux,
+        scl_o                => open, -- Our ROM is on onewire, not i2c
+        scl_i                => '0',
+        sda_i                => '0',
+        sda_o                => open,
         sfp_scl_i            => wr_aux_sfp_scl_io,
         sfp_sda_i            => wr_aux_sfp_sda_io,
         sfp_scl_o            => sfp_aux_scl_o,
@@ -2289,10 +2337,10 @@ end generate;
         btn2_i               => '0',
         uart_rxd_i           => uart_aux_mux,
         uart_txd_o           => uart_aux_wrc,
-        --owr_pwren_o          => owr_pwren,
-        --owr_en_o             => owr_en,
-        --owr_i(0)             => wr_onewire_io,
-        --owr_i(1)             => '0',
+        owr_pwren_o          => owr_pwren_aux,
+        owr_en_o             => owr_en_aux,
+        owr_i(0)             => wr_aux_onewire_io,
+        owr_i(1)             => '0',
         slave_i              => wrc_aux_slave_i,
         slave_o              => wrc_aux_slave_o,
         aux_master_o         => wrc_aux_master_o,
@@ -2306,18 +2354,18 @@ end generate;
         tm_dac_wr_o          => open,
         tm_clk_aux_lock_en_i => (others => '0'),
         tm_clk_aux_locked_o  => open,
-        tm_time_valid_o      => open,
+        tm_time_valid_o      => tm_valid_aux,
         tm_tai_o             => open,
         tm_cycles_o          => open,
         pps_p_o              => pps_aux,
         rst_aux_n_o          => open,
-        link_ok_o            => s_link_ok);
+        link_ok_o            => s_link_ok_aux);
     end generate;
+
 end generate;
 
   U_DAC_ARB : spec_serial_dac_arb
-    generic map (
-      g_invert_sclk    => false,
+    generic map (      g_invert_sclk    => false,
       g_num_extra_bits => 8) -- AD DACs with 24bit interface
     port map (
       clk_i         => clk_sys,
@@ -2384,6 +2432,15 @@ end generate;
 
         phy_tx_clk <= clk_ref;
   end generate phy_a5;
+
+  pps_ext_aux : gc_extend_pulse
+    generic map(
+      g_width => 10000000)
+    port map(
+      clk_i      => clk_ref,
+      rst_n_i    => rstn_ref,
+      pulse_i    => pps_aux,
+      extended_o => ext_pps_aux);
 
   phy_a10 : if c_is_arria10 generate
     phy : wr_arria10_transceiver
@@ -2514,6 +2571,7 @@ end generate;
   wr_sfp_scl_io <= '0' when sfp_scl_o = '0' else 'Z';
   wr_sfp_sda_io <= '0' when sfp_sda_o = '0' else 'Z';
 
+  wr_aux_onewire_io <= owr_pwren_aux(0) when (owr_pwren_aux(0) = '1' or owr_en_aux(0) = '1') else 'Z';
   wr_aux_sfp_scl_io <= '0' when sfp_aux_scl_o = '0' else 'Z';
   wr_aux_sfp_sda_io <= '0' when sfp_aux_sda_o = '0' else 'Z';
 
@@ -2599,16 +2657,18 @@ end generate;
 
   wb_reset : wb_arria_reset
     generic map(
-      arria_family => g_family,
-      rst_channels => g_lm32_cores,
-      clk_in_hz    => 62_500_000,
-      en_wd_tmr    => g_en_wd_tmr)
+      arria_family   => g_family,
+      rst_channels   => g_lm32_cores,
+      clk_in_hz      => 62_500_000,
+      en_wd_tmr      => g_en_wd_tmr,
+      gpio_out_width => c_eca_gpio)
     port map(
       clk_sys_i      => clk_sys,
       rstn_sys_i     => rstn_sys,
       clk_upd_i      => clk_update,
       rstn_upd_i     => rstn_update,
       hw_version     => hw_version,
+      is_rmt         => s_is_rmt,
       slave_o        => dev_bus_master_i(dev_slaves'pos(devs_reset)),
       slave_i        => dev_bus_master_o(dev_slaves'pos(devs_reset)),
       phy_rst_o      => wbar_phy_rst,
@@ -2618,7 +2678,8 @@ end generate;
       psram_sel_o    => ps_chip_selector,
       neorv32_rstn_o => s_neorv32_rstn,
       rstn_o         => s_lm32_rstn,
-      poweroff_comx  => poweroff_comx);
+      poweroff_comx  => poweroff_comx,
+      gpio_out_led   => s_gpio_out_gated);
 
       wbar_phy_dis_o     <= wbar_phy_dis;
       wbar_phy_aux_dis_o <= wbar_phy_aux_dis;
@@ -3266,7 +3327,6 @@ end generate;
     top_bus_master_i(top_slaves'pos(tops_scubus))  <= cc_dummy_slave_out;
     dev_bus_master_i(dev_slaves'pos(devs_scubirq)) <= cc_dummy_slave_out;
     dev_msi_slave_i (dev_slaves'pos(devs_scubirq)) <= cc_dummy_master_out;
-    scubus_a_d <= (others => 'Z');
   end generate;
   scub_y : if g_en_scubus generate
     scubus_a_sysclock <= clk_12_5;
@@ -3274,30 +3334,43 @@ end generate;
       generic map(
         g_interface_mode      => PIPELINED,
         g_address_granularity => BYTE,
+        g_en_blackbox         => g_en_blackbox,
         clk_in_hz             => 62_500_000,
         Test                  => 0,
         Time_Out_in_ns        => 350)
       port map(
-        clk_i              => clk_sys,
-        rst_n_i            => rstn_sys,
-        tag                => tag,
-        tag_valid          => tag_valid,
-        irq_master_o       => dev_msi_slave_i (dev_slaves'pos(devs_scubirq)),
-        irq_master_i       => dev_msi_slave_o (dev_slaves'pos(devs_scubirq)),
-        ctrl_irq_o         => dev_bus_master_i(dev_slaves'pos(devs_scubirq)),
-        ctrl_irq_i         => dev_bus_master_o(dev_slaves'pos(devs_scubirq)),
-        scu_slave_o        => top_bus_master_i(top_slaves'pos(tops_scubus)),
-        scu_slave_i        => top_bus_master_o(top_slaves'pos(tops_scubus)),
-        scub_data          => scubus_a_d,
-        nscub_ds           => scubus_a_nds,
-        nscub_dtack        => scubus_a_ndtack,
-        scub_addr          => scubus_a_a,
-        scub_rdnwr         => scubus_a_rnw,
-        nscub_srq_slaves   => scubus_a_nsrq,
-        nscub_slave_sel    => scubus_a_nsel,
-        nscub_timing_cycle => scubus_a_ntiming_cycle,
-        nsel_ext_data_drv  => scubus_nsel_data_drv);
+        clk_sys_i              => clk_sys,
+        clk_ref_i              => clk_ref,
+        rst_n_i                => rstn_sys,
+        tag                    => tag,
+        tag_valid              => tag_valid,
+        irq_master_o           => dev_msi_slave_i (dev_slaves'pos(devs_scubirq)),
+        irq_master_i           => dev_msi_slave_o (dev_slaves'pos(devs_scubirq)),
+        ctrl_irq_o             => dev_bus_master_i(dev_slaves'pos(devs_scubirq)),
+        ctrl_irq_i             => dev_bus_master_o(dev_slaves'pos(devs_scubirq)),
+        scu_slave_o            => top_bus_master_i(top_slaves'pos(tops_scubus)),
+        scu_slave_i            => top_bus_master_o(top_slaves'pos(tops_scubus)),
+        scub_data_out          => scubus_a_d_out,
+        scub_data_in           => scubus_a_d_in,
+        scub_data_tri_out      => scubus_a_d_tri_out,
+        nscub_ds               => scubus_a_nds,
+        nscub_dtack            => scubus_a_ndtack,
+        scub_addr              => scubus_a_a,
+        scub_rdnwr             => scubus_a_rnw,
+        nscub_srq_slaves       => scubus_a_nsrq,
+        nscub_slave_sel        => scubus_a_nsel,
+        nscub_timing_cycle     => scubus_a_ntiming_cycle,
+        nsel_ext_data_drv      => scubus_nsel_data_drv,
+        is_rmt                 => s_is_rmt,
+        front_in               => front_in,
+        front_out              => front_out,
+        rear_in                => rear_in,
+        rear_out               => rear_out,
+        frontend_plugin_select => frontend_plugin_select
+      );
   end generate;
+
+  is_rmt <= s_is_rmt;
 
   mil_n : if not g_en_mil generate
     top_bus_master_i(top_slaves'pos(tops_mil))      <= cc_dummy_slave_out;

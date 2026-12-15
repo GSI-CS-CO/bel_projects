@@ -6,7 +6,6 @@ files = [
 
 modules = {
   "local" : [
-    "../..",
-    "blackbox/hdl"
+    "../.."
   ]
 }

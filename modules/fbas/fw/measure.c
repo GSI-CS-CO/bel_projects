@@ -43,15 +43,20 @@ struct outlierStat_s {
 };
 
 static struct outlierStat_s outlierStat[N_MSR_ITEMS] = {
-  {100000, 0},    // transmission delay, ns
-  {100000, 0},    // signalling latency, ns
-  {100000, 0},    // messaging delay, ns
-  {101000000, 0}, // TTL, ns
-  {10000, 0}      // ECA event handling, ns
+  {10000, 0},     // ECA handling delay, MSR_ECA_DLY < 10 us
+  {20000, 0},     // transmitter handler delay, MSR_TX_DLY < 20 us
+  {20000, 0},     // receiver handler delay, MSR_RX_DLY < 20 us
+  {200000, 0},    // (obsolote) signalling latency, MSR_SG_LTY
+  {200000, 0},    // messaging delay, MSR_MSG_DLY < 200 us
+  {101000000, 0}, // TTL threshold/interval, MSR_TTL < 1,01 ms
+  {200000, 0}     // period of the main loop, MSR_ML_PRD < 200 us
 };
 
 static msrSumStats_t sumStats[N_MSR_ITEMS];  // buffer for summary statistics
 static msrCnt_t      cnt[N_MSR_CNT];         // event and action counters
+
+#define MAX_ACTIONS 8                        // max number of actions that can be handled in the main loop
+static uint32_t actionCnt[MAX_ACTIONS] = {0};// number of actions handled in the main loop
 
 /**
  * \brief Count events
@@ -82,6 +87,47 @@ uint32_t measureSetCounter(unsigned name, uint32_t value)
 
   return cnt[name].val;
 }
+
+/**
+ * \brief Measure the action handler rate
+ *
+ * \param cnt Number of actions handled in the main loop
+ *
+ * Action handler rate is the number of actions handled
+ * in the single main loop. All rates higher than
+ * expected threshold are treated as invalid.
+ *
+ */
+void measureActionRate(unsigned cnt)
+{
+  if (!cnt)             // ignore zero count
+    return;
+
+  if (cnt < MAX_ACTIONS)
+    actionCnt[cnt]++;   // expected rate
+  else
+    actionCnt[0]++;     // invalid (higher than expected)
+}
+
+/**
+ * \brief Print the action handler rate
+ */
+void measureExportActionRate(uint32_t* base) {
+
+  DBPRINT2("actions: ");
+
+  for (int i = 0; i < MAX_ACTIONS; i++) {
+    if (actionCnt[i])
+      DBPRINT2("%d: %d, ", i, actionCnt[i]);
+
+    *(base + i) = actionCnt[i];  // store to the shared memory
+
+    actionCnt[i] = 0;  // reset counter after read-out
+  }
+
+  DBPRINT2("\n");
+}
+
 
 /**
  * \brief calculate summary statistics
@@ -167,11 +213,14 @@ void measureSummarize(msrItem_t item, uint64_t from, uint64_t now, verbosity_t v
 void measurePrintSummary(msrItem_t item) {
   msrSumStats_t* pStats = &sumStats[item];
 
-  DBPRINT2("%d avg=%llu min=%lli max=%llu cnt=%lu/%lu\n",
+  DBPRINT2("%d avg=%llu min=%lli max=%llu cnt=%lu/%lu",
     item,
     pStats->avg, pStats->min, pStats->max, pStats->cntValid, pStats->cntTotal);
 
-  DBPRINT2("lmt=%lu\n", outlierStat[item].cnt);
+  if (outlierStat[item].cnt)
+    DBPRINT2(" lmt=%lu/%lu\n", outlierStat[item].cnt, outlierStat[item].threshold);
+  else
+    DBPRINT2("\n");
 }
 
 /**
@@ -202,22 +251,36 @@ void measureExportSummary(msrItem_t item, uint32_t* base, uint32_t offset) {
 /**
  * \brief Clear the summary statistics
  *
+ * \param item    measured item
  * \param verbose verbosity
  *
  * \return none
 */
-void measureClearSummary(verbosity_t verbose) {
-  msrItem_t item;
+void measureClearSummary(msrItem_t item, verbosity_t verbose) {
+  msrItem_t firstItem;
+  msrItem_t lastItem;
 
-  for (item = 0; item < N_MSR_ITEMS; ++item) {
-    memset(&sumStats[item], 0, sizeof(msrSumStats_t));
-    outlierStat[item].cnt = 0;
+  if (item == N_MSR_ITEMS) { // all items
+    firstItem = 0;
+    lastItem = N_MSR_ITEMS;
+  }
+  else if (item < N_MSR_ITEMS) { // chosen item
+    firstItem = item;
+    lastItem = item;
+  }
+  else {
+    return;
+  }
+
+  for (msrItem_t i = firstItem; i < lastItem; ++i) {
+    memset(&sumStats[i], 0, sizeof(msrSumStats_t));
+    outlierStat[i].cnt = 0;
 
     if (verbose)
-      // implement in 2 calls, otherwise 'max' has garbage
-      DBPRINT2("%d @0x%p ", item, &sumStats[item]);
+      // print in 2 calls, otherwise 'max' has garbage
+      DBPRINT2("%d @0x%p ", i, &sumStats[i]);
       DBPRINT2("avg=%llu min=%lli max=%llu val=%lu all=%lu\n",
-        sumStats[item].avg, sumStats[item].min, sumStats[item].max,
-        sumStats[item].cntValid, sumStats[item].cntTotal);
+        sumStats[i].avg, sumStats[i].min, sumStats[i].max,
+        sumStats[i].cntValid, sumStats[i].cntTotal);
   }
 }

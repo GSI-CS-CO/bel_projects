@@ -14,19 +14,8 @@ $(TARGET).mif:  housekeeping.mif
 
 housekeeping.elf: $(PHK)/main.c $(W1)/dev/w1.c $(W1)/dev/w1-temp.c $(W1)/dev/w1-hw.c
 
-check_blackbox:
-	@if [ ! -d ../../top/scu_diob2/blackbox ]; then \
-		echo ""; \
-		echo "\033[31m ************************************************* \033[0m"; \
-		echo "\033[31m        Blackbox directory does not exist!         \033[0m"; \
-		echo "\033[31m  Will be created now, prepare your gsi git login! \033[0m"; \
-		echo "\033[31m **************************************************\033[0m"; \
-		echo ""; \
-		../../top/scu_diob2/clone_blackbox; \
-	fi
-
-generate-%: check_blackbox
-	../../top/scu_diob2/blackbox/hdl/generate_all $*
+generate-%: 
+	../../ip_cores/blackbox/hdl/generate_all $*
 
 all_gen-%: generate-%
 	@echo ""

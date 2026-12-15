@@ -21,3 +21,7 @@ $(TARGET).elf: $(PATHSCU)/main.c  $(INCPATH)/display.c  $(PATHSCU)/cb.c \
 
 clean::
 	rm -f $(PATHSCU)/main.o $(W1)/dev/*.o
+
+
+all_gen: 
+	$(MAKE) all

@@ -391,8 +391,8 @@ begin
       scubus_a_nsel           => A_nSEL,
       scubus_a_ntiming_cycle  => A_nTiming_Cycle,
       scubus_a_sysclock       => A_SysClock,
-      ow_io(0)                => onewire_ext,
-      ow_io(1)                => A_OneWire,
+      ow_io(0)                => A_OneWire,
+      ow_io(1)                => onewire_ext,
       poweroff_comx           => nPWRBTN,
       pcie_refclk_i           => clk_gxbl1d_n24,
       pcie_rstn_i             => nPCI_RESET_i,
@@ -451,7 +451,6 @@ begin
     s_psram_wait(i) <= psram_wait(i);
   end generate;
 
-  --user_led_0   <= s_gpio_o(2 downto 0) or s_psram_wait(3 downto 1); -- Keep unused WAIT in pins used, there this laster
   user_led0_r <= s_gpio_o(0);
   user_led0_g <= s_gpio_o(1);
   user_led0_b <= s_gpio_o(2);
@@ -461,7 +460,6 @@ begin
   wr_rgb_led(0) <= s_led_link_act;                                        -- WR-RGB Red
   wr_rgb_led(1) <= s_led_track;                                           -- WR-RGB Green
   wr_rgb_led(2) <= '1' when (not s_led_track and s_led_link_up) else '0'; -- WR-RGB Blue
-  --user_led_0    <= s_gpio_o(2 downto 0); -> See PSRAM
 
   lemos : for i in 0 to 2 generate
     s_lvds_p_i(i) <= fastIO_p_i(i);
@@ -530,7 +528,7 @@ begin
 
   -- other fixed signals
   sfp_rate_sel_o <= '0';
-  A_OneWire_stpz <= '0';
+  A_OneWire_stpz <= '1'; -- Strong pull-up disabled
   debug_leds(7)  <= nPCI_RESET_i;
 
 end rtl;

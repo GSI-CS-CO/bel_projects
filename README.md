@@ -20,9 +20,6 @@ GSI Timing Gateware and Tools
     - [Quartus Setup](#quartus-setup)
     - [Quartus Version](#quartus-version)
     - [Library libpng12](#library-libpng12)
-      - [Ubuntu](#ubuntu)
-      - [Mint](#mint)
-      - [Backup Plan](#backup-plan)
     - [Tool qmegawiz](#tool-qmegawiz)
     - [Tool qsys-generate](#tool-qsys-generate)
     - [Permission denied](#permission-denied)
@@ -52,6 +49,7 @@ GSI Timing Gateware and Tools
     - [Altera/Intel Ethernet Blaster](#alteraintel-ethernet-blaster)
   - [Timing Receiver](#timing-receiver)
     - [Commissioning](#commissioning)
+    - [Gateware Files](#gateware-files)
     - [Flashing](#flashing)
       - [Arria2 Devices](#arria2-devices)
       - [ArriaV Devices](#arriav-devices)
@@ -83,8 +81,9 @@ This will build VME and PCI(e) drivers.
 
 ```shell
 make driver
-make driver-install # optional
-make driver/driver-install WISHBONE_SERIAL=y # optional - build wishbone-serial.ko
+make driver-install
+make driver WISHBONE_SERIAL=y         # optional - build wishbone-serial.ko
+make driver-install WISHBONE_SERIAL=y # optional - build wishbone-serial.ko
 ```
 
 ## Etherbone
@@ -188,6 +187,7 @@ Answer:
 
 - Arria II/Arria V: Quartus 18.1.0 (Build 625 09/12/2018 SJ) Standard Edition
 - Arria 10: Quartus 23.1.1 (Build 993 05/14/2024 SC) Standard Edition
+- Cyclone EP1C20F400C7 (IFA8 only): Quartus-13.1.0 (Build 162) Standard Edition
 
 ### Library libpng12
 
@@ -195,11 +195,12 @@ Error: Quartus error while loading shared libraries: libpng12-0.0: ... [Ubuntu/M
 
 Solution: Install the missing package
 
-#### Ubuntu
+```shell
+make libpng12
+sudo make libpng12-install
+```
 
-Get the package from here: https://packages.ubuntu.com/xenial/amd64/libpng12-0/download
-
-#### Mint
+If you can't compile libpng12, use this instead:
 
 ```shell
 sudo add-apt-repository ppa:linuxuprising/libpng12
@@ -207,17 +208,7 @@ sudo apt update
 sudo apt install libpng12-0
 ```
 
-If this PPA can't be added, you need to compile the library:
-
-```shell
-cd res/ubuntu-22-and-later
-tar xf libpng_1.2.54.orig.tar
-cd libpng-1.2.54
-./autogen
-./configure
-make
-sudo make install
-```
+If this PPA can't be added, you need to compile the library.
 
 #### Backup Plan
 
@@ -256,7 +247,7 @@ Solution: Use the right Quartus version for your project.
 
 Error: /bin/sh: 1: cannot create /ramsize_pkg.vhd: Permission denied
 
-Solution: Check all your (changed) Manifest.py files.
+Solution: Check all your (changed) Manifest.py files. After fixing your Manifest.py files, it's a good idea to run `make <target>-clean`.
 
 ## Build Flow
 
@@ -534,6 +525,8 @@ ID: 0x06D48093
 Mask: 0xFFFFFFFF
 ```
 
+![JTAG Chain](res/readme/jtag_chain.png)
+
 Click "Auto Detect" and edit/change the unknown device to COOLRUNNER-II.
 
 ### USB-Blaster Issues
@@ -588,6 +581,15 @@ Program FPGA from command line:
 ```shell
 quartus_pgm -c 1 -m jtag -o 'p;device.sof'
 ```
+
+### Gateware Files
+
+| File Extension | Meaning | Usage | Example | Persistent | Reconfigures FPGA |
+| - | - | - | - | - | - |
+| JIC | JTAG Indirect Configuration | Programs the external configuration flash via JTAG. Quartus temporarily configures the FPGA to enable programming of the attached EPCQ/EPCS/QSPI flash. After power-up, the FPGA loads its configuration from that flash. | Quartus: GUI → Programmer → Load JIC file | Yes | Yes, but a `factory default image`. |
+| SOF | SRAM Object File | Direct FPGA configuration file, typically loaded via JTAG. Resides in the volatile FPGA SRAM and is lost when power is off. | Shell: `quartus_pgm -c 1 -m jtag -o 'p;device.sof'` <br> Quartus: GUI → Programmer | No | Yes, your image. |
+| RPD | Raw Programming Data | Contains raw FPGA configuration data for writing directly into attached flash memory. Typically used with **EB tools** (`eb-flash`, `eb-asmi`) and supports remote or local flash programming. Does not reconfigure the FPGA directly. | Older devices: `eb-flash dev/$device gateware.rpd` <br> Newer devices: `eb-asmi dev/$device -w gateware.rpd` | Yes | No, this needs a reset or a power cycle. |
+
 
 ### Flashing
 

@@ -176,7 +176,7 @@ architecture rtl of scu4slim is
   signal s_led_pps      : std_logic;
   signal s_lemo_led     : std_logic_vector (5 downto 0);
 
-  signal s_gpio_o    : std_logic_vector(6 downto 0);
+  signal s_gpio_o    : std_logic_vector(30 downto 0);
   signal s_gpio_i    : std_logic_vector(2 downto 0);
   signal s_lvds_p_i  : std_logic_vector(2 downto 0);
   signal s_lvds_n_i  : std_logic_vector(2 downto 0);
@@ -215,6 +215,28 @@ architecture rtl of scu4slim is
 
   signal rstn_ref           : std_logic;
   signal clk_ref            : std_logic;
+
+  signal s_lemo_io    : std_logic_vector(25 downto 0);
+  signal s_lemo_oe    : std_logic_vector(25 downto 0);
+  signal s_lemo_input : std_logic_vector(13 downto 0);
+
+  signal scub_a                 : std_logic_vector(15 downto 0);
+  signal scub_d_out             : std_logic_vector(15 downto 0);
+  signal scub_d_in              : std_logic_vector(15 downto 0);
+  signal scub_d_tri_out         : std_logic;
+  signal scub_nsel              : std_logic_vector(12 downto 1);
+  signal scub_nsel_ext_data_drv : std_logic;
+  signal scub_A_RnW             : std_logic;
+  signal scub_A_nDS             : std_logic;
+  signal scub_ntiming_cycle     : std_logic;
+  signal is_rmt                 : std_logic;
+  signal A_D_mux                : std_logic_vector(15 downto 0);
+
+  signal s_front_in             : std_logic_vector(74 downto 0);
+  signal s_front_out            : std_logic_vector(74 downto 0);
+  signal s_front_dir            : std_logic_vector(74 downto 0);
+  signal s_rear_in              : std_logic_vector(47 downto 0);
+  signal s_rear_out             : std_logic_vector(47 downto 0);
 
   constant io_mapping_table : t_io_mapping_table_arg_array(0 to 14) :=
   (
@@ -273,6 +295,8 @@ begin
       g_a10_use_sys_fpll   => false,
       g_a10_use_ref_fpll   => false,
       g_en_enc_err_counter => true,
+      g_en_eca_tap         => true,
+      g_delay_diagnostics  => true,
       g_lm32_cores         => c_cores,
       g_lm32_ramsizes      => c_lm32_ramsizes/4,
       g_lm32_init_files    => f_string_list_repeat(c_initf_name, c_cores),
@@ -303,7 +327,7 @@ begin
       sfp_tx_fault_i          => sfp_tx_fault_i,
       sfp_los_i               => sfp_los_i,
       gpio_i(1 downto 0)      => lemo_in,
-      gpio_o(6 downto 0)      => s_gpio_o(6 downto 0),
+      gpio_o(6 downto 0)     => s_gpio_o(6 downto 0),
       lvds_p_i                => s_lvds_p_i,
       lvds_n_i                => s_lvds_n_i,
       lvds_p_o                => s_lvds_p_o,
@@ -318,15 +342,17 @@ begin
       debug_ref2_locked_o     => s_debug_led(4),
       debug_dmtd2_locked_o    => s_debug_led(5),
       pcie_ready_o            => s_debug_led(6),
-      scubus_a_a              => A_A,
-      scubus_a_d              => A_D,
-      scubus_nsel_data_drv    => nSel_Ext_Data_DRV,
-      scubus_a_nds            => A_nDS,
-      scubus_a_rnw            => A_RnW,
+      scubus_a_a              => scub_a,
+      scubus_a_d_out          => scub_d_out,
+      scubus_a_d_in           => scub_d_in,
+      scubus_a_d_tri_out      => scub_d_tri_out,
+      scubus_nsel_data_drv    => scub_nsel_ext_data_drv,
+      scubus_a_nds            => scub_A_nDS,
+      scubus_a_rnw            => scub_A_RnW,
       scubus_a_ndtack         => A_nDtack,
       scubus_a_nsrq           => A_nSRQ,
-      scubus_a_nsel           => A_nSEL,
-      scubus_a_ntiming_cycle  => A_nTiming_Cycle,
+      scubus_a_nsel           => scub_nSEL,
+      scubus_a_ntiming_cycle  => scub_ntiming_cycle,
       scubus_a_sysclock       => A_SysClock,
       ow_io(0)                => onewire_ext,
       ow_io(1)                => A_OneWire,
@@ -353,7 +379,15 @@ begin
       cr_cre_o                => s_psram_cre,
       cr_advn_o               => s_psram_advn,
       cr_wait_i               => s_psram_wait,
-      hw_version              => x"0000000" & not scu_cb_version);
+      hw_version              => x"0000000" & not scu_cb_version,
+      -- blackbox
+      is_rmt                  => open,
+      front_in                => s_front_in,
+      front_out               => open,
+      rear_in                 => s_rear_in,
+      rear_out                => s_rear_out,
+      frontend_plugin_select  => rear_in(1) & rear_in(0)
+    );
 
   -- Dual PSRAM
   dual_ram : for i in 0 to 1 generate
@@ -403,6 +437,28 @@ begin
   s_lemo_led (3 downto 0) <= s_gpio_o(6 downto 3);
   s_lemo_led (5 downto 4) <= lemo_in;
 
+  -- ECA to gpio
+  s_rear_in(23 downto 0) <= s_gpio_o(30 downto 7);
+
+  tri_state_a_d: process (A_D, scub_d_tri_out, A_D_mux)
+  begin
+    if (scub_d_tri_out = '1') then
+      A_D <= A_D_mux;
+    else
+      A_D <= (others => 'Z');
+    end if;
+  end process;
+
+  ADR_TO_SCUB       <= '1';
+  A_nTiming_Cycle   <= scub_ntiming_cycle;
+  A_RnW             <= scub_A_RnW;
+  nSel_Ext_Data_DRV <= scub_nsel_ext_data_drv;
+  A_nSEL            <= scub_nSEL;
+  A_D_mux           <= scub_d_out;
+  A_A               <= scub_a;
+  A_nDS             <= scub_A_nDS;
+  scub_d_in         <= A_D;
+
   -- Extend LEMO input/outputs to LEDs at 20Hz
   lemo_leds : for i in 0 to 5 generate
     lemo_ledx : gc_extend_pulse
@@ -435,9 +491,7 @@ begin
   nFPGA_Res_Out <= rstn_ref;
 
   -- fixed scubus signals
-  ADR_TO_SCUB <= '1';
   nADR_EN     <= '0';
-  A_Spare     <= (others => 'Z');
   --A_OneWire   <= 'Z';
 
   -- SFP

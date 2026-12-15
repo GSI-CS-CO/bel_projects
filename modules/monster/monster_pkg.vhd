@@ -1,4 +1,4 @@
---! @file monster_pkg.vhd
+  --! @file monster_pkg.vhd
 --! @brief Monster (all your top are belong to BEL) package
 --! @author Wesley W. Terpstra <w.terpstra@gsi.de>
 --!
@@ -141,7 +141,8 @@ package monster_pkg is
       g_en_enc_err_counter   : boolean := false;
       g_en_a10vs             : boolean := false;
       g_en_cellular_ram      : boolean := false;
-      g_en_virtual_jtag      : boolean := false
+      g_en_virtual_jtag      : boolean := false;
+      g_en_blackbox          : boolean := false
     );
     port(
       -- Required: core signals
@@ -180,9 +181,13 @@ package monster_pkg is
       wr_aux_sfp_det_i       : in    std_logic := '0';
       wr_aux_sfp_tx_o        : out   std_logic;
       wr_aux_sfp_rx_i        : in    std_logic := '0';
+      wr_aux_dac_sclk_o      : out   std_logic;
+      wr_aux_dac_din_o       : out   std_logic;
+      wr_aux_ndac_cs_o       : out   std_logic_vector(2 downto 1);
       -- Optional WR features
       wr_ext_clk_i           : in    std_logic := '0'; -- 10MHz
       wr_ext_pps_i           : in    std_logic := '0';
+      wr_ext_pps_aux_i       : in    std_logic := '0';
       wr_uart_o              : out   std_logic;
       wr_uart_i              : in    std_logic := '1';
       wr_pps_out_o           : out   std_logic;
@@ -279,7 +284,9 @@ package monster_pkg is
       usb_fd_io              : inout std_logic_vector(7 downto 0) := (others => 'Z');
       -- g_en_scubus
       scubus_a_a             : out   std_logic_vector(15 downto 0);
-      scubus_a_d             : inout std_logic_vector(15 downto 0) := (others => 'Z');
+      scubus_a_d_out         : out   std_logic_vector(15 downto 0);
+      scubus_a_d_in          : in    std_logic_vector(15 downto 0) := (others => '0');
+      scubus_a_d_tri_out     : out   std_logic;
       scubus_nsel_data_drv   : out   std_logic;
       scubus_a_nds           : out   std_logic;
       scubus_a_rnw           : out   std_logic;
@@ -440,7 +447,14 @@ package monster_pkg is
       -- g_en_user_ow
       ow_io                  : inout std_logic_vector(1 downto 0) := (others => 'Z');
       hw_version             : in std_logic_vector(31 downto 0) := (others => 'Z');
-      poweroff_comx          : out std_logic);
+      poweroff_comx          : out std_logic;
+      -- rack mount timing receiver
+      is_rmt                 : out   std_logic := 'Z';
+      front_in               : in  std_logic_vector(74 downto 0) := (others => '0');
+      front_out              : out std_logic_vector(74 downto 0);
+      rear_in                : in  std_logic_vector(47 downto 0) := (others => '0');
+      rear_out               : out std_logic_vector(47 downto 0);
+      frontend_plugin_select : in std_logic_vector(1 downto 0) := (others => '0'));
   end component;
 
   constant c_user_1wire_sdb : t_sdb_device := (

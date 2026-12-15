@@ -42,6 +42,10 @@ uint8_t    nodeIds[N_MAX_TX_NODES][ETH_ALEN];   // sender node ID list
 mpsMsg_t   bufMpsMsg[N_MAX_MPS_CHANNELS];       // buffer for MPS timing messages
 mpsMsg_t *const headBufMps = &bufMpsMsg[0]; // head of the MPS message buffer
 msgCtrl_t  mpsMsgCtrl;                          // MPS messaging control structure
+const uint32_t txMsgRates[N_TX_RATES] = {       // TX messaging rates, [us]
+              33333, 100000, 80000, 50000,      // 30, 10, 12.5, 20 [Hz]
+              20000, 10000, 5000, 2000,         // 50, 100, 200, 500 [Hz]
+              1000, 500, 200, 100};             // 1000, 2000, 5000, 10000 [Hz]
 
 static int addr_equal(uint8_t a[ETH_ALEN], uint8_t b[ETH_ALEN]); // wr-switch-sw/userspace/libwr
 static uint8_t *addr_copy(uint8_t dst[ETH_ALEN], uint8_t src[ETH_ALEN]);
@@ -56,19 +60,19 @@ static uint8_t *addr_copy(uint8_t dst[ETH_ALEN], uint8_t src[ETH_ALEN]);
  * \param ctrl  Pointer to the MPS messaging controller
  * \param total Total number of the MPS channels
  * \param now   Timestamp of access
- * \param freq  Messaging frequency, [Hz]
+ * \param period Messaging period, [us]
  *
  * \return None
  **/
-void msgInitMsgCtrl(msgCtrl_t *const ctrl, const uint8_t total, const uint64_t now, const uint32_t freq)
+void msgInitMsgCtrl(msgCtrl_t *const ctrl, const uint8_t total, const uint64_t now, const uint32_t period)
 {
   ctrl->total = total;
   ctrl->last = now;
-  ctrl->period = TIM_1000_MS;
+  ctrl->period = txMsgRates[0];          // default period of 33,3 ms (30 Hz)
 
   // set the iteration period
-  if (freq && ctrl->total) {
-    ctrl->period /=freq;                 // eg., 33312 us for 30 Hz (30.0192 Hz)
+  if (period && ctrl->total) {
+    ctrl->period = period * 1000;        // us -> ns
 
     ctrl->ttl = TIM_100_MS/TIM_1_MS + 1; // TTL value = 101 milliseconds
   }
@@ -148,19 +152,21 @@ uint32_t msgSendMpsFlag(msgCtrl_t* ctrl, uint64_t evtId)
 }
 
 /**
- * \brief Signal a new MPS event
+ * \brief Send PC event
+ *
+ * Send the PC event as a timing message. (use)
  *
  * Upon flag change to NOK, there shall be 2 extra events within 50 us. [MPS_FS_530]
- * In case of new cycle, do not signal any MPS event. [MPS_FS_630]
+ * In case of new cycle, do not send any PC event. [MPS_FS_630]
  *
- * \param ctrl  Pointer to the MPS messaging controller
- * \param buf   Pointer to a specific MPS message
- * \param evtid Event ID used to send a timing message
+ * \param ctrl  Pointer to the messaging controller
+ * \param buf   Location of the message buffer (holding PC event)
+ * \param evtid Event ID for a timing message
  * \param extra Number of extra messages
  *
  * \return   Number of sent messages
  **/
-uint32_t msgSignalMpsEvent(const msgCtrl_t* ctrl, mpsMsg_t *const buf, const uint64_t evtid, const uint8_t extra)
+uint32_t msgSendPcEvent(const msgCtrl_t* ctrl, mpsMsg_t *const buf, const uint64_t evtid, const uint8_t extra)
 {
   uint32_t count = 0;
   uint32_t tef = 0;
@@ -169,12 +175,12 @@ uint32_t msgSignalMpsEvent(const msgCtrl_t* ctrl, mpsMsg_t *const buf, const uin
   if (ctrl->last >= now) // delayed by a new cycle
     return count;
 
-  // send a specified MPS event with ahead timestamp
-  uint64_t deadline = now + FBAS_AHEAD_TIME;
+  // send a specified PC event with ahead timestamp
+  uint64_t deadline = buf->tsRx + FBAS_AHEAD_TIME;
   if (fwlib_ebmWriteTM(deadline, evtid, buf->param, tef, 1) == COMMON_STATUS_OK)
     ++count;
 
-  // NOK flag shall be sent as extra events
+  // NOK flag shall be sent as burst
   if (buf->prot.flag == MPS_FLAG_NOK) {
     for (uint8_t i = 0; i < extra; ++i) {
       if (fwlib_ebmWriteTM(deadline, evtid, buf->param, tef, 1) == COMMON_STATUS_OK)
@@ -186,23 +192,32 @@ uint32_t msgSignalMpsEvent(const msgCtrl_t* ctrl, mpsMsg_t *const buf, const uin
 }
 
 /**
- * \brief fetch MPS event
+ * \brief Store the fetched PC event
  *
- * MPS event is fetched from ECA and stored in the dedicated buffer.
+ * Store the PC (Power Converter) event fetched from ECA
+ * in the dedicated MPS message buffer.
  *
- * \param idx Base index for TX node
- * \param evt Raw event data (bits 63-16 = event ID, 15-8 = channel, 7-0 = flag)
- * \param dl  Event timestamp
+ * \param idx Index (if TX node manages multiple PCs)
+ * \param evt Raw ECA data (bits 63-16 = event ID, 15-8 = channel, 7-0 = flag)
+ * \param ts  Timestamp
  *
- * \return Pointer to the message buffer with the MPS event/flag
+ * \return Pointer to the message buffer location
  **/
-mpsMsg_t* msgFetchMps(const uint8_t idx, const uint64_t evt, const uint64_t ts)
+mpsMsg_t* msgStorePcEvent(const uint8_t idx, const uint64_t evt, const uint64_t ts)
 {
-  // evaluate MPS channel and MPS flag
+  // parse the PC channel and PC flag
   uint8_t ch = (uint8_t)(evt >> 8);
   uint8_t flag = (uint8_t)evt;
 
-  // keep the MPS flag and deadline(timestamp)
+  // PC events simulated by TLU can only have values 1 and 0, therefore
+  // map these values into the valid PC flags: 0->OK, 1->NOK, other->TEST
+  switch ((uint8_t)evt) {
+    case MPS_FLAG_OK :  flag = MPS_FLAG_OK;   break;
+    case MPS_FLAG_NOK:  flag = MPS_FLAG_NOK;  break;
+    default:            flag = MPS_FLAG_TEST;
+  }
+
+  // keep the PC flag and timestamp
   (headBufMps+ch)->prot.flag = flag;
   (headBufMps+ch)->tsRx = ts;
 
@@ -229,20 +244,21 @@ mpsMsg_t* msgFetchMps(const uint8_t idx, const uint64_t evt, const uint64_t ts)
  **/
 int msgStoreMpsMsg(const uint64_t *raw, const uint64_t *ts, const msgCtrl_t* ctrl)
 {
-  uint8_t idx  = (uint8_t)(*raw >> 8);
+  uint8_t idx  = (uint8_t)(*raw >> 8);      // index for nodeIds[]
+  uint8_t buf_idx  = idx * N_MPS_CHANNELS;  // base index for MPS msg buffer
   uint8_t flag = (uint8_t)*raw;
 
   // node ID match
-  if (!memcmp(raw, (headBufMps+idx)->prot.addr, ETH_ALEN)) {
+  if (!memcmp(raw, (headBufMps+buf_idx)->prot.addr, ETH_ALEN)) {
     // MPS channel match
-    if ((headBufMps+idx)->prot.idx == idx) {
+    if ((headBufMps+buf_idx)->prot.idx == idx) {
       // new MPS msg
-      if (*ts != (headBufMps+idx)->tsRx) {
+      if (*ts != (headBufMps+buf_idx)->tsRx) {
         flag = (uint8_t)*raw;
-        (headBufMps+idx)->pending = (headBufMps+idx)->prot.flag ^ flag;
-        (headBufMps+idx)->prot.flag = flag;
-        (headBufMps+idx)->ttl = ctrl->ttl;
-        (headBufMps+idx)->tsRx = *ts;
+        (headBufMps+buf_idx)->pending = (headBufMps+buf_idx)->prot.flag ^ flag;
+        (headBufMps+buf_idx)->prot.flag = flag;
+        (headBufMps+buf_idx)->ttl = ctrl->ttl;
+        (headBufMps+buf_idx)->tsRx = *ts;
       }
       else {
         // repeated MPS msg
@@ -344,42 +360,59 @@ void msgResetMpsBuf(const uint8_t idx, const uint8_t *pId, const uint8_t flag)
 }
 
 /**
- * \brief Update the node ID array and MPS message buffer
+ * \brief Update the node ID array and MPS message buffer with
+ * a valid node identification provided by user
  *
- * \param pId  Pointer to the full node ID (idx + reserved + MAC address)
+ * \param pId  Pointer to the shared memory location,
+ * which holds user input of a valid node (idx + reserved + MAC address)
  *
  * \return None
  **/
 void msgUpdateMpsBuf(const uint64_t *pId)
 {
-  uint8_t idx = (uint8_t)(*pId >> 56);  // index
+  uint8_t idx = (uint8_t)(*pId >> 56);  // index (for nodeIds[])
   uint8_t *id = (uint8_t*)pId;          // point to sender node ID (lower 6 bytes)
   id+=2;
+  uint8_t buf_idx;                      // base index for MPS message buffer
 
-  // if the same ID exists, remove it from the node ID array and MPS message buffer
+  // if the same ID exists, remove it (node ID array and MPS message buffer)
   for (int i = 0; i < N_MAX_TX_NODES; ++i) {
     if (!(memcmp(&nodeIds[i][0], id, ETH_ALEN))) {
       memset(&nodeIds[i][0], 0, ETH_ALEN);
     }
 
-    if (!(memcmp(bufMpsMsg[i].prot.addr, id, ETH_ALEN))) {
-      msgResetMpsBuf(i, 0, MPS_FLAG_TEST);
+    buf_idx = i * N_MPS_CHANNELS;
+    if (!(memcmp(bufMpsMsg[buf_idx].prot.addr, id, ETH_ALEN))) {
+      for (int j = 0; j < N_MPS_CHANNELS; j++)
+        msgResetMpsBuf(j + buf_idx, 0, MPS_FLAG_TEST);
     }
   }
 
   // update the node ID array and MPS message buffer
   memcpy(&nodeIds[idx][0], id, ETH_ALEN);
 
-  msgResetMpsBuf(idx, id, MPS_FLAG_OK);
-  bufMpsMsg[idx].prot.idx = idx;
+  buf_idx = idx * N_MPS_CHANNELS;
+  for (int j = 0; j < N_MPS_CHANNELS; j++) {
+    msgResetMpsBuf(j + buf_idx, id, MPS_FLAG_OK);
+    bufMpsMsg[j + buf_idx].prot.idx = j + idx;
+  }
+
+  // print node ID array index and MPS message buffer content
+  DBPRINT1("sender: idx=%x: ", idx);
+  for (int i = 0; i < ETH_ALEN; i++)
+    DBPRINT1("%02x", bufMpsMsg[buf_idx].prot.addr[i]);
 
   // node ID array and MPS message buffer must match
-  if (!(memcmp(&nodeIds[idx][0], &bufMpsMsg[idx].prot.addr[0], ETH_ALEN))) {
-    DBPRINT1("tmessage: sender %x: ", idx);
-    for (int i = 0; i < ETH_ALEN; i++)
-      DBPRINT1("%02x", bufMpsMsg[idx].prot.addr[i]);
-    DBPRINT1(" (id: %016llx)\n", *pId);
+  if (memcmp(&nodeIds[idx][0], &bufMpsMsg[buf_idx].prot.addr[0], ETH_ALEN)) {
+    // mismatch
+    DBPRINT1(" ! ");
+  } else {
+    // match
+    DBPRINT1(" = ", *pId);
   }
+
+  // valid node identification in the shared memory (provided by user)
+  DBPRINT1("(id: %016llx)\n", *pId);
 }
 
 /**
