@@ -176,12 +176,15 @@ architecture rtl of scu4slim is
   signal s_led_pps      : std_logic;
   signal s_lemo_led     : std_logic_vector (5 downto 0);
 
-  signal s_gpio_o    : std_logic_vector(6 downto 0);
-  signal s_gpio_i    : std_logic_vector(2 downto 0);
-  signal s_lvds_p_i  : std_logic_vector(2 downto 0);
-  signal s_lvds_n_i  : std_logic_vector(2 downto 0);
-  signal s_lvds_p_o  : std_logic_vector(2 downto 0);
-  signal s_lvds_term : std_logic_vector(2 downto 0);
+  signal s_gpio_o     : std_logic_vector(6 downto 0);
+  signal s_gpio_i     : std_logic_vector(2 downto 0);
+  signal s_lvds_p_i   : std_logic_vector(2 downto 0);
+  signal s_lvds_n_i   : std_logic_vector(2 downto 0);
+  signal s_lvds_p_o   : std_logic_vector(2 downto 0);
+  signal s_lvds_term  : std_logic_vector(2 downto 0);
+  signal s_lvds_oen   : std_logic_vector(2 downto 0);
+  signal s_lvds_o_led : std_logic_vector(2 downto 0);
+  signal s_lvds_i_led : std_logic_vector(2 downto 0);
 
   signal s_clk_20m_vcxo_i       : std_logic;
   signal s_clk_125m_pllref_i    : std_logic;
@@ -310,6 +313,10 @@ begin
       lvds_p_i                => s_lvds_p_i,
       lvds_n_i                => s_lvds_n_i,
       lvds_p_o                => s_lvds_p_o,
+      lvds_oen_o              => s_lvds_oen,
+      lvds_term_o(2 downto 0) => s_lvds_term,
+      lvds_o_led_o(2 downto 0) => s_lvds_o_led,
+      lvds_i_led_o(2 downto 0) => s_lvds_i_led,
       led_link_up_o           => s_led_link_up,
       led_link_act_o          => s_led_link_act,
       led_track_o             => s_led_track,
@@ -442,7 +449,20 @@ begin
         ext_ch(1) <= s_core_clk_25m;
         ext_ch(21 downto 2) <= (others => 'Z');
       when "0011" => -- FastIO Piggy (FG900174)
-        ext_ch(21 downto 0) <= (others => 'Z');
+        ext_ch(21 downto 18) <= (others => 'Z');
+        ext_ch(13) <= s_lvds_oen(0); -- Output enable for FastIO 0
+        ext_ch(17) <= s_lvds_oen(1); -- Output enable for FastIO 1
+        ext_ch(8) <= s_lvds_oen(2); -- Output enable for FastIO 2
+        ext_ch(12) <= s_lvds_term(0); -- Termination for FastIO 0
+        ext_ch(16) <= s_lvds_term(1); -- Termination for FastIO 1
+        ext_ch(10) <= s_lvds_term(2); -- Termination for FastIO 2
+        ext_ch(15) <= s_lvds_o_led(0); -- Output LED for FastIO 0
+        ext_ch(19) <= s_lvds_o_led(1); -- Output LED for FastIO 1
+        ext_ch(11) <= s_lvds_o_led(2); -- Output LED for FastIO 2
+        ext_ch(14) <= s_lvds_i_led(0); -- Input LED for FastIO 0
+        ext_ch(18) <= s_lvds_i_led(1); -- Input LED for FastIO 1
+        ext_ch(9) <= s_lvds_i_led(2); -- Input LED for FastIO 2
+        ext_ch(7 downto 0) <= (others => 'Z');
       when others =>
         ext_ch(21 downto 0) <= (others => 'Z');
     end case;
