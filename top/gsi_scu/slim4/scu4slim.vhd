@@ -434,18 +434,32 @@ begin
   --ext_ch(1) <= s_core_clk_25m;
   --ext_ch(21 downto 2) <= (others => 'Z');
 
-  Piggy_ID: process(ext_id)
+  SCU_Piggy_ID: process(ext_id)
   begin
     case ext_id is
-      when "0000" => -- No Piggy
+      when "0000" => -- Debug Piggy
         ext_ch(21 downto 0) <= (others => 'Z');
       when "0001" => -- SFP Piggy (FG900172)
-        ext_ch(21 downto 12) <= (others => 'Z');
-        ext_ch(11) <= '1'; --Strong Pull-Up for Piggy OneWire
-        -- Todo: Add SFP Piggy signals and WR DAC signals
-        ext_ch(10 downto 0) <= (others => 'Z');
+        ext_ch(20) <= '1';  --WR2 LED_PPS (FTM5DP only)
+        ext_ch(19) <= '1';  --WR2 LED2_Red (FTM5DP only)
+        ext_ch(18) <= '1';  --WR2 LED2_Green (FTM5DP only)
+        ext_ch(17) <= '1';  --WR2 LED2_Blue (FTM5DP only)
+        ext_ch(16) <= '1';  --WR2 SFP2 MOD0 (FTM5DP only)
+        ext_ch(13) <= '1';  --WR2 SFP2 MOD1 (FTM5DP only)
+        ext_ch(12) <= '1';  --WR2 SFP2 MOD2 (FTM5DP only)
+        ext_ch(11) <= '1';  --Strong Pull-Up for Piggy OneWire
+        ext_ch(10) <= '1';  --WR2 nDAC_CS1 (FTM5DP only)
+        ext_ch(9)  <= '1';   --WR2 nDAC_SCLK (FTM5DP only)
+        ext_ch(8)  <= '1';   --WR2 nDAC_DIN (FTM5DP only)
+        ext_ch(4)  <= '1';   --SFP2 TX Loss of Signal (FTM5DP only)
+        ext_ch(3)  <= '1';   --SFP2 TX Fault (FTM5DP only)
+        ext_ch(2)  <= '1';   --SFP2 TX Disable (FTM5DP only)
+        ext_ch(1)  <= '1';   --SFP2 Rate Select (FTM5DP only)
+        ext_ch(0)  <= '1';   --WR2 nDAC_CS2 (FTM5DP only)
+        ext_ch(21) <= 'Z';
+        ext_ch(15 downto 14) <= (others => 'Z');
+        ext_ch(7 downto 5) <= (others => 'Z');
       when "0010" => -- Ehternet Piggy (FG900173)
-        ext_ch(0) <= s_led_pps;
         ext_ch(1) <= s_core_clk_25m;
         ext_ch(21 downto 2) <= (others => 'Z');
       when "0011" => -- FastIO Piggy (FG900174)
@@ -466,7 +480,7 @@ begin
       when others =>
         ext_ch(21 downto 0) <= (others => 'Z');
     end case;
-  end process;
+  end process SCU_Piggy_ID;
 
   -- I2C to ATXMEGA
   avr_scl             <= s_i2c_scl_pad_out(1) when (s_i2c_scl_padoen(1) = '0') else 'Z';
