@@ -170,6 +170,34 @@ end scu4slim;
 
 architecture rtl of scu4slim is
 
+  component scu_piggy_id is
+    port(
+      ext_id_i       : in    std_logic_vector(3 downto 0);
+      ext_ch_io      : inout std_logic_vector(21 downto 0);
+      core_clk_25m_i : in    std_logic;
+      lvds_oen_i     : in    std_logic_vector(2 downto 0);
+      lvds_term_i    : in    std_logic_vector(2 downto 0);
+      lvds_o_led_i   : in    std_logic_vector(2 downto 0);
+      lvds_i_led_i   : in    std_logic_vector(2 downto 0);
+      wr2_led_pps_i        : in std_logic;
+      wr2_led2_red_i       : in std_logic;
+      wr2_led2_green_i     : in std_logic;
+      wr2_led2_blue_i      : in std_logic;
+      wr2_sfp2_mod0_i      : in std_logic;
+      wr2_sfp2_mod1_i      : in std_logic;
+      wr2_sfp2_mod2_i      : in std_logic;
+      piggy_onewire_splz_i : in std_logic;
+      wr2_ndac_cs1_i       : in std_logic;
+      wr2_ndac_sclk_i      : in std_logic;
+      wr2_ndac_din_i       : in std_logic;
+      sfp2_tx_los_i        : in std_logic;
+      sfp2_tx_fault_i      : in std_logic;
+      sfp2_tx_disable_i    : in std_logic;
+      sfp2_rate_sel_i      : in std_logic;
+      wr2_ndac_cs2_i       : in std_logic
+    );
+  end component scu_piggy_id;
+
   signal s_led_link_up  : std_logic;
   signal s_led_link_act : std_logic;
   signal s_led_track    : std_logic;
@@ -434,53 +462,32 @@ begin
   --ext_ch(1) <= s_core_clk_25m;
   --ext_ch(21 downto 2) <= (others => 'Z');
 
-  SCU_Piggy_ID: process(ext_id)
-  begin
-    case ext_id is
-      when "0000" => -- Debug Piggy
-        ext_ch(21 downto 0) <= (others => 'Z');
-      when "0001" => -- SFP Piggy (FG900172)
-        ext_ch(20) <= '1';  --WR2 LED_PPS (FTM5DP only)
-        ext_ch(19) <= '1';  --WR2 LED2_Red (FTM5DP only)
-        ext_ch(18) <= '1';  --WR2 LED2_Green (FTM5DP only)
-        ext_ch(17) <= '1';  --WR2 LED2_Blue (FTM5DP only)
-        ext_ch(16) <= '1';  --WR2 SFP2 MOD0 (FTM5DP only)
-        ext_ch(13) <= '1';  --WR2 SFP2 MOD1 (FTM5DP only)
-        ext_ch(12) <= '1';  --WR2 SFP2 MOD2 (FTM5DP only)
-        ext_ch(11) <= '1';  --Strong Pull-Up for Piggy OneWire
-        ext_ch(10) <= '1';  --WR2 nDAC_CS1 (FTM5DP only)
-        ext_ch(9)  <= '1';   --WR2 nDAC_SCLK (FTM5DP only)
-        ext_ch(8)  <= '1';   --WR2 nDAC_DIN (FTM5DP only)
-        ext_ch(4)  <= '1';   --SFP2 TX Loss of Signal (FTM5DP only)
-        ext_ch(3)  <= '1';   --SFP2 TX Fault (FTM5DP only)
-        ext_ch(2)  <= '1';   --SFP2 TX Disable (FTM5DP only)
-        ext_ch(1)  <= '1';   --SFP2 Rate Select (FTM5DP only)
-        ext_ch(0)  <= '1';   --WR2 nDAC_CS2 (FTM5DP only)
-        ext_ch(21) <= 'Z';
-        ext_ch(15 downto 14) <= (others => 'Z');
-        ext_ch(7 downto 5) <= (others => 'Z');
-      when "0010" => -- Ehternet Piggy (FG900173)
-        ext_ch(1) <= s_core_clk_25m;
-        ext_ch(21 downto 2) <= (others => 'Z');
-      when "0011" => -- FastIO Piggy (FG900174)
-        ext_ch(21 downto 18) <= (others => 'Z');
-        ext_ch(13) <= s_lvds_oen(0); -- Output enable for FastIO 0
-        ext_ch(17) <= s_lvds_oen(1); -- Output enable for FastIO 1
-        ext_ch(8) <= s_lvds_oen(2); -- Output enable for FastIO 2
-        ext_ch(12) <= s_lvds_term(0); -- Termination for FastIO 0
-        ext_ch(16) <= s_lvds_term(1); -- Termination for FastIO 1
-        ext_ch(10) <= s_lvds_term(2); -- Termination for FastIO 2
-        ext_ch(15) <= s_lvds_o_led(0); -- Output LED for FastIO 0
-        ext_ch(19) <= s_lvds_o_led(1); -- Output LED for FastIO 1
-        ext_ch(11) <= s_lvds_o_led(2); -- Output LED for FastIO 2
-        ext_ch(14) <= s_lvds_i_led(0); -- Input LED for FastIO 0
-        ext_ch(18) <= s_lvds_i_led(1); -- Input LED for FastIO 1
-        ext_ch(9) <= s_lvds_i_led(2); -- Input LED for FastIO 2
-        ext_ch(7 downto 0) <= (others => 'Z');
-      when others =>
-        ext_ch(21 downto 0) <= (others => 'Z');
-    end case;
-  end process SCU_Piggy_ID;
+  piggy_id : scu_piggy_id
+    port map(
+      ext_id_i       => ext_id,
+      ext_ch_io      => ext_ch,
+      core_clk_25m_i => s_core_clk_25m,
+      lvds_oen_i     => s_lvds_oen,
+      lvds_term_i    => s_lvds_term,
+      lvds_o_led_i   => s_lvds_o_led,
+      lvds_i_led_i   => s_lvds_i_led,
+      wr2_led_pps_i        => '1',
+      wr2_led2_red_i       => '1',
+      wr2_led2_green_i     => '1',
+      wr2_led2_blue_i      => '1',
+      wr2_sfp2_mod0_i      => '1',
+      wr2_sfp2_mod1_i      => '1',
+      wr2_sfp2_mod2_i      => '1',
+      piggy_onewire_splz_i => '1',
+      wr2_ndac_cs1_i       => '1',
+      wr2_ndac_sclk_i      => '1',
+      wr2_ndac_din_i       => '1',
+      sfp2_tx_los_i        => '1',
+      sfp2_tx_fault_i      => '1',
+      sfp2_tx_disable_i    => '1',
+      sfp2_rate_sel_i      => '1',
+      wr2_ndac_cs2_i       => '1'
+    );
 
   -- I2C to ATXMEGA
   avr_scl             <= s_i2c_scl_pad_out(1) when (s_i2c_scl_padoen(1) = '0') else 'Z';
